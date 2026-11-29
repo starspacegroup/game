@@ -18,6 +18,7 @@
 	// Track conversion state for reactive visuals
 	let isConverted = $state(false);
 	let conversionProgress = $state(0);
+	let hullFrac = $state(1);
 
 	// Cached objects for per-frame updates (avoid allocations)
 	const _facingAxis = new THREE.Vector3(0, 0, 1);
@@ -42,6 +43,10 @@
 		// Apply facing rotation in tangent plane
 		_facingQuat.setFromAxisAngle(_facingAxis, data.rotation.z);
 		group.quaternion.multiply(_facingQuat);
+
+		// Hull bar: only for damaged hostiles
+		const frac = data.maxHealth > 0 ? data.health / data.maxHealth : 1;
+		if (Math.abs(frac - hullFrac) > 0.01) hullFrac = frac;
 
 		// Update conversion state
 		isConverted = data.converted;
@@ -139,6 +144,18 @@
 		</T.Mesh>
 	{/if}
 	
+	{#if !isConverted && conversionProgress === 0 && hullFrac < 0.999}
+		<!-- Hull bar: later waves take several hits, so show the damage landing -->
+		<T.Mesh position={[0, 1.6, 0.2]}>
+			<T.PlaneGeometry args={[1.8, 0.16]} />
+			<T.MeshBasicMaterial color="#330800" transparent opacity={0.7} side={2} />
+		</T.Mesh>
+		<T.Mesh position={[-0.9 + 0.9 * hullFrac, 1.6, 0.21]} scale.x={Math.max(0.001, hullFrac)}>
+			<T.PlaneGeometry args={[1.8, 0.16]} />
+			<T.MeshBasicMaterial color="#ff5522" side={2} />
+		</T.Mesh>
+	{/if}
+
 	{#if conversionProgress > 0 && !isConverted}
 		<!-- Conversion effect - spinning data particles -->
 		<T.Mesh rotation.z={dataStreamPhase * 2}>

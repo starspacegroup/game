@@ -43,7 +43,7 @@ import {
 } from './worldGenerator';
 
 import { E8_TOTAL_WAVES } from '../game/e8';
-import { threatForWave } from '../game/threat';
+import { threatForWave, PLAYER_LASER_DAMAGE } from '../game/threat';
 
 interface PlayerSession {
   id: string;
@@ -1173,9 +1173,15 @@ export class GameRoom implements DurableObject {
 
           const dist = sphereDistance(laser.position, npc.position);
           if (dist < laser.radius + npc.radius + 1.0) {
-            npc.conversionProgress = 0.01;
+            // Hull takes PLAYER_LASER_DAMAGE; conversion starts at zero, so
+            // later waves' tougher hulls need more hits (wave 1 is one hit).
+            npc.health -= PLAYER_LASER_DAMAGE;
             const owner = this.players.get(laser.ownerId);
-            if (owner) owner.score += 25;
+            if (npc.health <= 0) {
+              npc.health = 0;
+              npc.conversionProgress = 0.01;
+              if (owner) owner.score += 25;
+            } else if (owner) owner.score += 5;
             hit = true;
             break;
           }

@@ -126,7 +126,7 @@
 	<!-- Controls hint -->
 	{#if !gameState.isMobile}
 		<div class="controls-hint">
-			WASD move &bull; Mouse aim &bull; Click shoot
+			WASD move &bull; Mouse aim &bull; Click shoot &bull; M sound {gameState.muted ? 'off' : 'on'}
 		</div>
 	{/if}
 

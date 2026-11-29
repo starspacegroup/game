@@ -237,6 +237,9 @@
 					<!-- ======================================== -->
 					<div class="death-badge">SIGNAL LOST</div>
 					<div class="death-subtitle">Your ship has been destroyed</div>
+					{#if isSolo}
+						<div class="death-subtitle">Wave {gameState.wave} progress is kept. Respawn to continue.</div>
+					{/if}
 
 					<div class="your-score">
 						YOUR SCORE: <span class="score-value">{gameState.finalScore.toLocaleString()}</span>
@@ -292,7 +295,7 @@
 
 						<div class="actions">
 							<button class="action-btn rejoin-btn" onclick={handleSoloContinue}>
-							RESTART
+							RESPAWN AT WAVE {gameState.wave}
 							</button>
 							<button class="action-btn leave-btn" onclick={handleSoloLeave}>
 								QUIT TO MENU

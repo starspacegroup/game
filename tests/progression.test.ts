@@ -1,3 +1,4 @@
+// @ts-expect-error bun's test runner module has no installed types
 import { describe, expect, test } from 'bun:test';
 import fc from 'fast-check';
 import { generatePuzzleNodes } from '../src/lib/game/procedural';

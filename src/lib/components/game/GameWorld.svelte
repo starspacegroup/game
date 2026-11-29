@@ -24,7 +24,8 @@
 	import { checkPuzzleProgress, isPuzzleSolved, isWaveSolved, findNearestPuzzleNode, generateHint } from '$lib/game/puzzle';
 	import { E8_TOTAL_WAVES } from '$lib/game/e8';
 	import { NODE_ALIGN_RATE, NODE_CONNECT_DIST, SATELLITE_ALIGN_RATE } from '$lib/shared/protocol';
-	import { threatForWave } from '$lib/game/threat';
+	import { threatForWave, PLAYER_LASER_DAMAGE } from '$lib/game/threat';
+	import { sfx } from '$lib/audio/sfx';
 	import { gameState, saveSoloWave } from '$lib/stores/gameState.svelte';
 	import { inputState } from '$lib/stores/inputState.svelte';
 	import { sendPosition, setInput, sendFire, isConnected } from '$lib/stores/socketClient';
@@ -234,6 +235,19 @@
 	const LASER_LIFE = 2;
 	const NPC_SPEED = 6;
 	const NPC_SHOOT_RATE = 5;
+	let musicWave = 0;
+	$effect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+				gameState.muted = sfx.toggleMute();
+			}
+		};
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			sfx.music.stop();
+		};
+	});
 
 	/** A fresh hostile scaled to the current wave's threat. */
 	function makeHostileNpc(id: string, pos: THREE.Vector3): (typeof world.npcs)[number] {
@@ -288,6 +302,11 @@
 
 		// Clamp delta to avoid physics explosions on tab-switch
 		const dt = Math.min(delta, 0.1);
+
+		if (musicWave !== gameState.wave) {
+			musicWave = gameState.wave;
+			sfx.music.start(musicWave);
+		}
 
 		// In multiplayer, server is authoritative for entity simulation
 		const isMP = gameState.mode === 'multiplayer' && isConnected();
@@ -422,6 +441,7 @@
 			const shotCount = hasMultishot ? 2 : 1;
 			const offsets = hasMultishot ? [-0.5, 0.5] : [0];
 			
+			sfx.shoot();
 			for (const offset of offsets) {
 				const spreadAngle = angle + offset * SPREAD_RAD;
 				const shotDir = east.clone().multiplyScalar(Math.cos(spreadAngle)).addScaledVector(north, Math.sin(spreadAngle));
@@ -557,6 +577,7 @@
 					npc.blinkTimer = threat.blinkInterval * (0.6 + Math.random() * 0.8);
 					if (sphereDistance(npc.position, world.player.position) < 90) {
 						npc.position.copy(randomSpherePositionNear(world.player.position, 12, 18));
+						sfx.blink();
 						npc.shootCooldown = Math.min(npc.shootCooldown, 0.6);
 					}
 				}
@@ -605,6 +626,7 @@
 					: getTangentFrame(npc.position).east.clone();
 				const normal = npc.position.clone().normalize();
 				const side = new THREE.Vector3().crossVectors(normal, fireDir);
+				if (dist < 30) sfx.enemyShoot();
 				for (let k = 0; k < threat.volley; k++) {
 					const off = threat.volley > 1 ? (k / (threat.volley - 1) - 0.5) * threat.spreadRad : 0;
 					const dir = fireDir.clone().multiplyScalar(Math.cos(off)).addScaledVector(side, Math.sin(off)).normalize();
@@ -717,7 +739,15 @@
 				const hitDist = laser.radius + npc.radius + 1.0;
 				if (sphereDistanceSq(laser.position, npc.position) < hitDist * hitDist) {
 					laser.life = 0;
+					npc.health -= PLAYER_LASER_DAMAGE;
+					if (npc.health > 0) {
+						if (gameState.isAlive) gameState.score += 5;
+						sfx.hit();
+						break;
+					}
+					npc.health = 0;
 					npc.conversionProgress = 0.01;
+					sfx.convert();
 					const points = 25;
 					if (gameState.isAlive) gameState.score += points;
 					spawnScorePopup(npc.position.x, npc.position.y, npc.position.z, points);
@@ -746,6 +776,7 @@
 						const overflow = gameState.applyShieldDamage(rawDmg);
 						if (overflow > 0) {
 							gameState.health = Math.max(0, gameState.health - overflow);
+							sfx.damage();
 							world.player.health = gameState.health;
 							gameState.flashDamage();
 						}
@@ -758,6 +789,7 @@
 					const npcOverflow = gameState.applyShieldDamage(npcDmg);
 					if (npcOverflow > 0) {
 						gameState.health = Math.max(0, gameState.health - npcOverflow);
+						sfx.damage();
 						world.player.health = gameState.health;
 						gameState.flashDamage();
 					}
@@ -787,6 +819,7 @@
 					const pu = world.powerUps.find((p) => p.id === event.entityB);
 					if (pu && !pu.collected) {
 						pu.collected = true;
+						sfx.pickup();
 						switch (pu.type) {
 							case 'health': {
 								const healAmount = 25;
@@ -854,6 +887,7 @@
 						node.position.lerp(node.targetPosition, NODE_ALIGN_RATE);
 						if (node.position.distanceTo(node.targetPosition) < NODE_CONNECT_DIST) {
 							node.connected = true;
+							sfx.nodeLock();
 							// Confirm the lock-in on the puzzle's own channel. Without
 							// this a node simply stopped glowing and nothing said the
 							// player had achieved anything.
@@ -936,6 +970,8 @@
 				if (gameState.isAlive) gameState.score += waveBonus;
 				gameState.wave++;
 				if (gameState.mode === 'solo') saveSoloWave(gameState.wave);
+				sfx.waveAdvance(gameState.wave);
+				musicWave = gameState.wave;
 
 				// Generate new puzzle nodes for the next wave
 				// (preserves connected nodes from previous waves)
@@ -967,6 +1003,7 @@
 			} else {
 				// All E8 waves complete — full lattice solved!
 				gameState.puzzleSolved = true;
+				sfx.victory();
 				// A finished lattice starts the next solo run from wave 1.
 				if (gameState.mode === 'solo') saveSoloWave(1);
 				if (gameState.isAlive) gameState.score += 5000;
@@ -1120,6 +1157,7 @@
 	function checkGameOver(): void {
 		if (gameState.health <= 0 && !gameState.multiplayerDead) {
 			gameState.health = 0;
+			sfx.death();
 
 			// Capture final stats before reset (for death screen + leaderboard)
 			gameState.finalScore = gameState.score;
