@@ -10,9 +10,10 @@ npm run build        # Production build (Cloudflare Pages)
 npm run preview      # Preview production build on port 4201
 npm run check        # Type-check with svelte-check
 npm run check:watch  # Type-check in watch mode
+npm test             # bun test: wave sizes, headless six-wave playthrough, threat properties
 ```
 
-No test framework is configured. Use `npm run check` for validation.
+Validate with `npm run check` (keep it at 0/0) and `npm test`.
 
 **The dev server exits on its own, and it takes the dev tunnel down with it.**
 Observed four times in one session (2026-07-26), always a clean exit — code 0,
@@ -136,7 +137,13 @@ Nodes are the **240 E8 roots**, projected to 3D by the H3 basis (`e8.ts`) and pl
 
 > Wave sizes are computed, not hardcoded per shell. The projection makes seven shells of `[4, 24, 40, 78, 40, 24, 30]` — the biggest in the middle — so no grouping of whole shells gives a rising curve. Don't reintroduce a shell→wave table.
 
-Players and converted NPCs push nodes toward their targets; a node within `NODE_CONNECT_DIST` locks. NPCs convert from hostile to allied via repeated laser hits, then orbit nodes and generate hints. Completing a wave unlocks one of the 12 `/secrets` fragments.
+Players and converted NPCs push nodes toward their targets; a node within `NODE_CONNECT_DIST` locks. NPCs convert from hostile to allied via repeated laser hits, then orbit nodes and generate hints. Completing a wave unlocks one of the 12 `/secrets` fragments, shown in-game by `FragmentReveal.svelte`.
+
+**Solo progression** is checkpointed: the highest wave reached is kept in `localStorage` (`starspace_soloWave`), a death keeps the wave *and* the nodes already aligned in it, and a fully solved lattice rolls into a new run at wave 1. The HUD's node pointer (`gameState.nodeGuide`) aims at the nearest unaligned node — without it a player could not find nodes (~6% of the sphere is in reach of one).
+
+**Enemy escalation** lives in one table, `game/threat.ts` (`threatForWave`), read by both solo (`GameWorld.svelte`) and the server (`GameRoom.ts`): hull, speed, fire rate, spread volleys (wave 3), homing shots (4), gravity wells and blink-jumps (5, solo only), full strength (6). Player lasers deal `PLAYER_LASER_DAMAGE` (30); conversion starts when a hull reaches zero. Wave 1 equals the original enemy — `npm test` checks that and that no wave is easier than the one before.
+
+**Sound** is synthesised in `audio/sfx.ts` (WebAudio, no asset files): SFX plus a drone that gains layers each wave. M toggles mute (`starspace_muted`). Headless runs: launch Chrome with `--mute-audio`.
 
 **Alignment and conversion are server-authoritative** (`shared/protocol.ts` holds the shared `NODE_ALIGN_RATE`/`NODE_CONNECT_DIST`). Clients predict locally and are corrected by the next state broadcast; they send nothing back. The `interact` message is a deliberate no-op — see the handler in `GameRoom.ts` before re-enabling it.
 
