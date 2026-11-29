@@ -24,6 +24,7 @@
 	import { checkPuzzleProgress, isPuzzleSolved, isWaveSolved, findNearestPuzzleNode, generateHint } from '$lib/game/puzzle';
 	import { E8_TOTAL_WAVES } from '$lib/game/e8';
 	import { NODE_ALIGN_RATE, NODE_CONNECT_DIST, SATELLITE_ALIGN_RATE } from '$lib/shared/protocol';
+	import { threatForWave } from '$lib/game/threat';
 	import { gameState, saveSoloWave } from '$lib/stores/gameState.svelte';
 	import { inputState } from '$lib/stores/inputState.svelte';
 	import { sendPosition, setInput, sendFire, isConnected } from '$lib/stores/socketClient';
@@ -234,6 +235,32 @@
 	const NPC_SPEED = 6;
 	const NPC_SHOOT_RATE = 5;
 
+	/** A fresh hostile scaled to the current wave's threat. */
+	function makeHostileNpc(id: string, pos: THREE.Vector3): (typeof world.npcs)[number] {
+		const t = threatForWave(gameState.wave);
+		return {
+			id,
+			position: pos,
+			velocity: new THREE.Vector3(0, 0, 0),
+			rotation: new THREE.Euler(0, 0, 0),
+			radius: 1.2,
+			health: t.health,
+			maxHealth: t.health,
+			shootCooldown: 2 + Math.random() * 2,
+			destroyed: false,
+			converted: false,
+			conversionProgress: 0,
+			targetNodeId: null,
+			orbitAngle: Math.random() * Math.PI * 2,
+			orbitDistance: 5 + Math.random() * 3,
+			hintTimer: 3 + Math.random() * 2,
+			hintData: null,
+			blinkTimer: t.blinkInterval > 0 ? t.blinkInterval * (0.5 + Math.random()) : undefined
+		};
+	}
+	const _wellDir = new THREE.Vector3();
+	const _homeDir = new THREE.Vector3();
+
 	// Pooled temp vectors for game loop (avoid per-frame allocations)
 	const _oldPos = new THREE.Vector3();
 	const _npcNormal = new THREE.Vector3();
@@ -426,6 +453,14 @@
 	function updateLasers(dt: number): void {
 		for (let i = world.lasers.length - 1; i >= 0; i--) {
 			const laser = world.lasers[i];
+			// Homing shots bend toward the player along the surface.
+			if (laser.homing && laser.owner !== 'player') {
+				const { dx, dy, dz, dist } = sphereDirection(laser.position, world.player.position);
+				if (dist > 0.5 && dist < 60) {
+					_homeDir.set(dx / dist, dy / dist, dz / dist);
+					laser.direction.lerp(_homeDir, Math.min(1, laser.homing * dt)).normalize();
+				}
+			}
 			laser.position.addScaledVector(laser.direction, laser.speed * dt);
 			laser.life -= dt;
 			
@@ -512,7 +547,30 @@
 			// sphereDirection returns a tangent-plane vector in WORLD-space (dx,dy,dz).
 			// Use it directly as a 3D velocity direction instead of incorrectly decomposing
 			// dx/dy as east/north components (which only works at spawn).
+			const threat = threatForWave(gameState.wave);
+			const NPC_SPEED = 6 * threat.speedMul;
+
+			// Blink-jump: fold space and reappear just off the player's flank.
+			if (npc.blinkTimer !== undefined && threat.blinkInterval > 0) {
+				npc.blinkTimer -= dt;
+				if (npc.blinkTimer <= 0) {
+					npc.blinkTimer = threat.blinkInterval * (0.6 + Math.random() * 0.8);
+					if (sphereDistance(npc.position, world.player.position) < 90) {
+						npc.position.copy(randomSpherePositionNear(world.player.position, 12, 18));
+						npc.shootCooldown = Math.min(npc.shootCooldown, 0.6);
+					}
+				}
+			}
+
 			const { dx, dy, dz, dist } = sphereDirection(npc.position, world.player.position);
+
+			// Gravity well: drag the player toward this hostile.
+			if (threat.wellPull > 0 && dist > 3 && dist < threat.wellRange && gameState.isAlive) {
+				const pull = threat.wellPull * (1 - dist / threat.wellRange);
+				_wellDir.set(-dx / dist, -dy / dist, -dz / dist);
+				world.player.position.addScaledVector(_wellDir, pull * dt);
+				projectToSphere(world.player.position);
+			}
 
 			if (dist > 0.01) {
 				if (dist > 2.5) {
@@ -539,21 +597,29 @@
 
 			// NPC shooting
 			npc.shootCooldown -= dt;
-			if (npc.shootCooldown <= 0 && dist < 40) {
-				npc.shootCooldown = NPC_SHOOT_RATE + Math.random();
+			if (npc.shootCooldown <= 0 && dist < threat.fireRange) {
+				npc.shootCooldown = threat.shootInterval * (NPC_SHOOT_RATE / 5) + Math.random();
 				// Fire toward player: tangent vector is already the correct 3D direction
 				const fireDir = dist > 0.01
 					? new THREE.Vector3(dx / dist, dy / dist, dz / dist)
 					: getTangentFrame(npc.position).east.clone();
-				world.lasers.push({
-					id: `laser_${nextLaserId++}`,
-					position: npc.position.clone(),
-					direction: fireDir,
-					speed: LASER_SPEED * 0.5,
-					life: LASER_LIFE * 0.7,
-					owner: npc.id,
-					radius: 0.2
-				});
+				const normal = npc.position.clone().normalize();
+				const side = new THREE.Vector3().crossVectors(normal, fireDir);
+				for (let k = 0; k < threat.volley; k++) {
+					const off = threat.volley > 1 ? (k / (threat.volley - 1) - 0.5) * threat.spreadRad : 0;
+					const dir = fireDir.clone().multiplyScalar(Math.cos(off)).addScaledVector(side, Math.sin(off)).normalize();
+					world.lasers.push({
+						id: `laser_${nextLaserId++}`,
+						position: npc.position.clone(),
+						direction: dir,
+						speed: LASER_SPEED * 0.5 * threat.laserSpeedMul,
+						life: LASER_LIFE * 0.7,
+						owner: npc.id,
+						radius: 0.2,
+						damage: threat.damage,
+						homing: threat.homing || undefined
+					});
+				}
 			}
 		}
 	}
@@ -676,7 +742,7 @@
 					const laser = world.lasers.find((l) => l.id === event.entityA);
 					if (laser) {
 						laser.life = 0;
-						const rawDmg = 15;
+						const rawDmg = laser.damage ?? 15;
 						const overflow = gameState.applyShieldDamage(rawDmg);
 						if (overflow > 0) {
 							gameState.health = Math.max(0, gameState.health - overflow);
@@ -880,24 +946,7 @@
 				const extraNpcs = gameState.wave;
 				for (let i = 0; i < extraNpcs; i++) {
 					const pos = randomSpherePositionNear(world.player.position, 40, 90);
-					world.npcs.push({
-						id: `npc_wave${gameState.wave}_${i}`,
-						position: pos,
-						velocity: new THREE.Vector3(0, 0, 0),
-						rotation: new THREE.Euler(0, 0, 0),
-						radius: 1.2,
-						health: 30 + gameState.wave * 5,
-						maxHealth: 30 + gameState.wave * 5,
-						shootCooldown: Math.max(1, 3 - gameState.wave * 0.2) + Math.random() * 2,
-						destroyed: false,
-						converted: false,
-						conversionProgress: 0,
-						targetNodeId: null,
-						orbitAngle: Math.random() * Math.PI * 2,
-						orbitDistance: 5 + Math.random() * 3,
-						hintTimer: 3 + Math.random() * 2,
-						hintData: null
-					});
+					world.npcs.push(makeHostileNpc(`npc_wave${gameState.wave}_${i}`, pos));
 				}
 
 				// Add wave-advance message. Waves are contiguous bands of the root
@@ -905,6 +954,16 @@
 				// activate "shell N" — it says how much bigger the next one is.
 				const nextCount = world.puzzleNodes.filter((n) => n.wave === gameState.wave).length;
 				gameState.addHint('system', `⬡ Wave ${gameState.wave} — ${nextCount} vertices to align. +${waveBonus} points`);
+				const threat = threatForWave(gameState.wave);
+				if (threat.announce) gameState.addHint('system', `⚠ ${threat.announce}`);
+				// Existing hostiles upgrade too, so the wave change is felt at once.
+				for (const n of world.npcs) {
+					if (n.destroyed || n.converted) continue;
+					const frac = n.health / n.maxHealth;
+					n.maxHealth = threat.health;
+					n.health = Math.max(1, threat.health * frac);
+					if (threat.blinkInterval > 0 && n.blinkTimer === undefined) n.blinkTimer = threat.blinkInterval * Math.random();
+				}
 			} else {
 				// All E8 waves complete — full lattice solved!
 				gameState.puzzleSolved = true;
@@ -1013,29 +1072,12 @@
 		}
 
 		// Spawn new hostile NPCs if too few hostile ones remain (scales with wave)
-		const minHostile = Math.max(1, gameState.wave);
+		const minHostile = threatForWave(gameState.wave).minHostile;
 		const hostileNpcs = world.npcs.filter((n) => !n.destroyed && !n.converted && n.conversionProgress === 0);
 		if (hostileNpcs.length < minHostile) {
 			// Add a new hostile NPC far from the player (off-screen)
 			const pos = randomSpherePositionNear(world.player.position, 55, 100);
-			world.npcs.push({
-				id: `npc_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-				position: pos,
-				velocity: new THREE.Vector3(0, 0, 0),
-				rotation: new THREE.Euler(0, 0, 0),
-				radius: 1.2,
-				health: 30,
-				maxHealth: 30,
-				shootCooldown: 2 + Math.random() * 2,
-				destroyed: false,
-				converted: false,
-				conversionProgress: 0,
-				targetNodeId: null,
-				orbitAngle: Math.random() * Math.PI * 2,
-				orbitDistance: 5 + Math.random() * 3,
-				hintTimer: 3 + Math.random() * 2,
-				hintData: null
-			});
+			world.npcs.push(makeHostileNpc(`npc_${Date.now()}_${Math.random().toString(36).slice(2)}`, pos));
 		}
 
 		// Recycle collected power-ups — reposition them away from the player
