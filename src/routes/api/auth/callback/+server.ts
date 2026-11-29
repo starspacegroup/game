@@ -37,7 +37,9 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
         client_secret: DISCORD_CLIENT_SECRET,
         grant_type: 'authorization_code',
         code,
-        redirect_uri: `${url.origin}/api/auth/callback`
+        // Must equal the redirect_uri sent at authorize time; Discord checks it against the
+        // registered list. Use the path actually hit so both the old and new route work.
+        redirect_uri: `${url.origin}${url.pathname}`
       })
     });
 
