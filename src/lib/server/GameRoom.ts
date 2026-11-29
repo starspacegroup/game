@@ -43,6 +43,7 @@ import {
 } from './worldGenerator';
 
 import { E8_TOTAL_WAVES } from '../game/e8';
+import { threatForWave } from '../game/threat';
 
 interface PlayerSession {
   id: string;
@@ -999,7 +1000,9 @@ export class GameRoom implements DurableObject {
     if (!nearestPlayer) return;
 
     const dir = sphereDirection(npc.position, nearestPlayer.position);
-    const speed = 6;
+    // Same per-wave escalation as solo (game/threat.ts).
+    const threat = threatForWave(this.wave);
+    const speed = 6 * threat.speedMul;
 
     // Use world-space velocity to avoid tangent-frame discontinuity at poles
     if (dir.dist > 0.01) {
@@ -1035,13 +1038,21 @@ export class GameRoom implements DurableObject {
     }
 
     // Shoot at player if in range
-    if (nearestDist < 40 && npc.shootCooldown <= 0) {
+    if (nearestDist < threat.fireRange && npc.shootCooldown <= 0) {
       // Fire direction: 3D vector toward player
-      const fireDir = dir.dist > 0
+      const f = dir.dist > 0
         ? { x: dir.dx / dir.dist, y: dir.dy / dir.dist, z: dir.dz / dir.dist }
         : { x: 0, y: 0, z: 1 };
-      this.createNpcLaser(npc.id, npc.position, fireDir);
-      npc.shootCooldown = 5 + Math.random() * 2;
+      // Fan the volley in the tangent plane: side = normal × forward.
+      const pl = Math.hypot(npc.position.x, npc.position.y, npc.position.z) || 1;
+      const nx = npc.position.x / pl, ny = npc.position.y / pl, nz = npc.position.z / pl;
+      const sx = ny * f.z - nz * f.y, sy = nz * f.x - nx * f.z, sz = nx * f.y - ny * f.x;
+      for (let k = 0; k < threat.volley; k++) {
+        const off = threat.volley > 1 ? (k / (threat.volley - 1) - 0.5) * threat.spreadRad : 0;
+        const c = Math.cos(off), s = Math.sin(off);
+        this.createNpcLaser(npc.id, npc.position, { x: f.x * c + sx * s, y: f.y * c + sy * s, z: f.z * c + sz * s }, k, threat);
+      }
+      npc.shootCooldown = threat.shootInterval + 1 + Math.random() * 2;
     }
   }
 
@@ -1051,6 +1062,25 @@ export class GameRoom implements DurableObject {
   private updateLasers(deltaTime: number): void {
     for (let i = this.lasers.length - 1; i >= 0; i--) {
       const laser = this.lasers[i];
+
+      // Homing NPC shots bend toward the nearest living player.
+      if (laser.homing && !this.players.has(laser.ownerId)) {
+        let best: PlayerState | null = null, bd = 60;
+        for (const p of this.players.values()) {
+          if (p.health <= 0) continue;
+          const d = sphereDistance(laser.position, p.position);
+          if (d < bd) { bd = d; best = p; }
+        }
+        if (best && bd > 0.5) {
+          const hd = sphereDirection(laser.position, best.position);
+          if (hd.dist > 0.001) {
+            const t = Math.min(1, laser.homing * deltaTime);
+            laser.direction.x += (hd.dx / hd.dist - laser.direction.x) * t;
+            laser.direction.y += (hd.dy / hd.dist - laser.direction.y) * t;
+            laser.direction.z += (hd.dz / hd.dist - laser.direction.z) * t;
+          }
+        }
+      }
 
       laser.position.x += laser.direction.x * laser.speed * deltaTime;
       laser.position.y += laser.direction.y * laser.speed * deltaTime;
@@ -1160,7 +1190,7 @@ export class GameRoom implements DurableObject {
 
           const dist = sphereDistance(laser.position, player.position);
           if (dist < laser.radius + 1) {
-            this.damagePlayer(player.id, 15);
+            this.damagePlayer(player.id, laser.damage ?? 15);
             hit = true;
             break;
           }
@@ -1212,6 +1242,7 @@ export class GameRoom implements DurableObject {
       const playerArray = Array.from(this.players.values());
       const randomPlayer = playerArray[Math.floor(Math.random() * playerArray.length)];
       const newNpc = respawnNpc(randomPlayer.position);
+      newNpc.health = newNpc.maxHealth = threatForWave(this.wave).health;
 
       const destroyedIdx = this.npcs.findIndex(n => n.destroyed);
       if (destroyedIdx >= 0) {
@@ -1680,15 +1711,17 @@ export class GameRoom implements DurableObject {
     this.lasers.push(laser);
   }
 
-  private createNpcLaser(ownerId: string, position: Vector3, direction: Vector3): void {
+  private createNpcLaser(ownerId: string, position: Vector3, direction: Vector3, k = 0, threat = threatForWave(this.wave)): void {
     const laser: LaserState = {
-      id: `laser_${this.tick}_${ownerId}`,
+      id: `laser_${this.tick}_${ownerId}_${k}`,
       ownerId,
       position: { ...position },
       direction,
-      speed: 30,
+      speed: 30 * threat.laserSpeedMul,
       life: 1.4,
-      radius: 0.2
+      radius: 0.2,
+      damage: threat.damage,
+      homing: threat.homing || undefined
     };
     this.lasers.push(laser);
   }
