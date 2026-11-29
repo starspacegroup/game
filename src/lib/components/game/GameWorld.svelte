@@ -943,6 +943,21 @@
 	const _guideVec = new THREE.Vector3();
 
 	function updatePuzzle(): void {
+		// After the full-lattice reveal closes, solo rolls into a fresh lattice.
+		// Twelve fragments take two complete runs, so the game should carry on
+		// rather than leave the player on a finished wave 6.
+		if (gameState.mode === 'solo' && gameState.puzzleSolved && !gameState.solveSequenceActive) {
+			gameState.puzzleSolved = false;
+			gameState.wave = 1;
+			gameState.fragmentUnlockedForWave = 0;
+			saveSoloWave(1);
+			resetIdCounter();
+			world.puzzleNodes = generatePuzzleNodes(1);
+			sfx.waveAdvance(1);
+			musicWave = 1;
+			gameState.addHint('system', '⬡ A new lattice forms. Wave 1 — align it again.');
+			return;
+		}
 		gameState.puzzleProgress = checkPuzzleProgress(world.puzzleNodes, gameState.wave);
 
 		// Check if the current wave is solved
