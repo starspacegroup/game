@@ -7,7 +7,7 @@
  * escalation is heard as well as seen.
  */
 
-const MUTE_KEY = 'starspace.muted';
+const MUTE_KEY = 'starspace_muted';
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;

@@ -90,7 +90,7 @@ class GameStore {
 	 * pointer a player wandered and the wave never advanced.
 	 */
 	/** Sound muted (mirrors sfx; M toggles). */
-	muted = $state(typeof localStorage !== 'undefined' && localStorage.getItem('starspace.muted') === '1');
+	muted = $state(typeof localStorage !== 'undefined' && localStorage.getItem('starspace_muted') === '1');
 	nodeGuide = $state<{ angle: number; dist: number; } | null>(null);
 	showChat = $state(false);
 	messages = $state<{ sender: string; text: string; time: number; }[]>([]);
@@ -386,7 +386,7 @@ export const gameState = new GameStore();
 // ─── Solo checkpoint ────────────────────────────────────────────────
 // The highest wave reached in solo, kept across deaths and reloads so a
 // player never has to redo waves they already cleared.
-const SOLO_WAVE_KEY = 'starspace.soloWave';
+const SOLO_WAVE_KEY = 'starspace_soloWave';
 
 export function loadSoloWave(): number {
 	try {
