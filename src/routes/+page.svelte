@@ -5,6 +5,7 @@
 	import { setupKeyboardControls, setupMouseControls } from '$lib/stores/inputState.svelte';
 	import { disconnect } from '$lib/stores/socketClient';
 	import GameScene from '$lib/components/game/GameScene.svelte';
+	import FragmentReveal from '$lib/components/ui/FragmentReveal.svelte';
 	import HUD from '$lib/components/ui/HUD.svelte';
 	import VirtualJoystick from '$lib/components/ui/VirtualJoystick.svelte';
 	import WelcomeScreen from '$lib/components/ui/WelcomeScreen.svelte';
@@ -153,6 +154,7 @@
 			<VirtualJoystick />
 		{/if}
 		<ChatBox />
+		<FragmentReveal />
 		{#if gameState.solveSequenceActive}
 			<SolveReveal
 				fragment={gameState.lastUnlockedFragment}
