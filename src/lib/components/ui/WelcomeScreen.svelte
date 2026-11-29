@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { gameState } from '$lib/stores/gameState.svelte';
+	import { gameState, loadSoloWave } from '$lib/stores/gameState.svelte';
 	import { authState } from '$lib/stores/authState.svelte';
 	import { resetWorld, world } from '$lib/game/world';
 	import { deathReplay } from '$lib/stores/deathReplay.svelte';
@@ -338,6 +338,10 @@
 		// Only generate world locally for solo mode
 		// For multiplayer, server will send full world state
 		if (mode === 'solo') {
+			// Resume from the solo checkpoint. Earlier waves' fragments were
+			// already granted when they were cleared.
+			gameState.wave = loadSoloWave();
+			gameState.fragmentUnlockedForWave = gameState.wave - 1;
 			// Spawn enough entities to feel populated across the sphere
 			world.asteroids = generateAsteroids(400);
 			world.npcs = generateNpcs(gameState.npcCount);

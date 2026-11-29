@@ -62,18 +62,12 @@
 	function handleSoloContinue(): void {
 		deathReplay.reset();
 
-		// Reset score, wave, and puzzle progress (finals already captured on death)
+		// Score resets (it was submitted on death), but the wave and the nodes
+		// already aligned in it are kept. Dying used to throw a solo player back
+		// to wave 1 with every node re-scattered, and with hostiles scaling per
+		// wave nobody ever got past the first couple.
 		gameState.score = 0;
-		gameState.wave = 1;
-		gameState.puzzleProgress = 0;
 		gameState.puzzleSolved = false;
-		// Must fall back with the wave, or the per-wave fragment guard stays at
-		// this run's high-water mark and the next run earns nothing.
-		gameState.fragmentUnlockedForWave = 0;
-
-		// Regenerate puzzle nodes for wave 1
-		resetIdCounter();
-		world.puzzleNodes = generatePuzzleNodes(gameState.wave);
 
 		// Respawn player at a random position on the sphere
 		const spawnPos = randomSpherePosition();

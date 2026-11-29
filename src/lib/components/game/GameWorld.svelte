@@ -11,7 +11,7 @@
 	import PuzzleStructure from './PuzzleStructure.svelte';
 	import PowerUp from './PowerUp.svelte';
 	import HexGrid from './HexGrid.svelte';
-	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
+	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, surfaceProximity, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
 	import { deathReplay } from '$lib/stores/deathReplay.svelte';
 	import {
 		generateAsteroids,
@@ -24,7 +24,7 @@
 	import { checkPuzzleProgress, isPuzzleSolved, isWaveSolved, findNearestPuzzleNode, generateHint } from '$lib/game/puzzle';
 	import { E8_TOTAL_WAVES } from '$lib/game/e8';
 	import { NODE_ALIGN_RATE, NODE_CONNECT_DIST, SATELLITE_ALIGN_RATE } from '$lib/shared/protocol';
-	import { gameState } from '$lib/stores/gameState.svelte';
+	import { gameState, saveSoloWave } from '$lib/stores/gameState.svelte';
 	import { inputState } from '$lib/stores/inputState.svelte';
 	import { sendPosition, setInput, sendFire, isConnected } from '$lib/stores/socketClient';
 	import { authState } from '$lib/stores/authState.svelte';
@@ -812,7 +812,35 @@
 		const waveNodes = world.puzzleNodes.filter((n) => n.wave === gameState.wave);
 		gameState.nodesInWave = waveNodes.length;
 		gameState.nodesAligned = waveNodes.filter((n) => n.connected).length;
+		updateNodeGuide(inRange !== null);
 	}
+
+	/** Point the HUD at the nearest unaligned node of this wave. */
+	function updateNodeGuide(hasNodeInRange: boolean): void {
+		let best: (typeof world.puzzleNodes)[number] | null = null;
+		let bestDist = Infinity;
+		const pp = world.player.position;
+		for (const n of world.puzzleNodes) {
+			if (n.connected || n.wave !== gameState.wave) continue;
+			const d = surfaceProximity(pp, n.position);
+			if (d < bestDist) { bestDist = d; best = n; }
+		}
+		if (!best || hasNodeInRange) {
+			if (gameState.nodeGuide) gameState.nodeGuide = null;
+			return;
+		}
+		// Screen right is the player frame's east, screen up its north.
+		_guideVec.copy(best.position);
+		projectToSphere(_guideVec);
+		_guideVec.sub(pp);
+		const { east, north } = getPlayerFrame(pp);
+		const angle = Math.atan2(_guideVec.dot(north), _guideVec.dot(east));
+		const prev = gameState.nodeGuide;
+		if (!prev || Math.abs(prev.angle - angle) > 0.02 || Math.abs(prev.dist - bestDist) > 0.5) {
+			gameState.nodeGuide = { angle, dist: bestDist };
+		}
+	}
+	const _guideVec = new THREE.Vector3();
 
 	function updatePuzzle(): void {
 		gameState.puzzleProgress = checkPuzzleProgress(world.puzzleNodes, gameState.wave);
@@ -841,6 +869,7 @@
 				const waveBonus = gameState.wave * 500;
 				if (gameState.isAlive) gameState.score += waveBonus;
 				gameState.wave++;
+				if (gameState.mode === 'solo') saveSoloWave(gameState.wave);
 
 				// Generate new puzzle nodes for the next wave
 				// (preserves connected nodes from previous waves)
@@ -879,6 +908,8 @@
 			} else {
 				// All E8 waves complete — full lattice solved!
 				gameState.puzzleSolved = true;
+				// A finished lattice starts the next solo run from wave 1.
+				if (gameState.mode === 'solo') saveSoloWave(1);
 				if (gameState.isAlive) gameState.score += 5000;
 				gameState.addHint('system', '✦ E8 LATTICE COMPLETE — 240 vertices aligned! +5000 points');
 
@@ -1057,11 +1088,14 @@
 				submitSoloScore(gameState.score, gameState.wave);
 			}
 
-			// Reset score, wave, and puzzle state after capturing finals
+			// Reset score after capturing finals. Solo keeps its wave (a death
+			// is a setback, not a wipe); multiplayer's wave is the server's.
 			gameState.score = 0;
-			gameState.wave = 1;
-			gameState.puzzleProgress = 0;
-			gameState.puzzleSolved = false;
+			if (gameState.mode !== 'solo') {
+				gameState.wave = 1;
+				gameState.puzzleProgress = 0;
+				gameState.puzzleSolved = false;
+			}
 
 			// Start death replay — camera will replay last 5 seconds while overlay fades in
 			deathReplay.startReplay();
