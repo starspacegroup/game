@@ -84,7 +84,16 @@ async function refreshDiscordToken(refreshToken: string): Promise<RefreshResult>
   }
 }
 
-export const handle: Handle = async ({ event, resolve }) => {
+/** Pages carry the signed-in name, so no shared cache may keep them. */
+export const handle: Handle = async (input) => {
+  const response = await respond(input);
+  if (response.headers.get('content-type')?.startsWith('text/html')) {
+    response.headers.set('cache-control', 'private, no-cache');
+  }
+  return response;
+};
+
+const respond: Handle = async ({ event, resolve }) => {
   const sessionCookie = event.cookies.get('session');
 
   // A socket upgrade answers with the object's own response, whose headers cannot
@@ -99,12 +108,7 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (!opened || !secret) {
         // Without a secret keep the cookie: the fault is ours, not the player's.
         if (secret && !isUpgrade) event.cookies.delete('session', { path: '/' });
-        const response = await resolve(event);
-  // Pages carry the signed-in name, so no shared cache may keep them.
-  if (response.headers.get('content-type')?.startsWith('text/html')) {
-    response.headers.set('cache-control', 'private, no-cache');
-  }
-  return response;
+        return resolve(event);
       }
       let session: SessionData = opened;
 
