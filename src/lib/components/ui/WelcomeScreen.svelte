@@ -460,6 +460,17 @@
 				<span class="title-game">GAME</span>
 			</h1>
 
+			<picture class="hero">
+				<source srcset="/hero-still.svg" media="(prefers-reduced-motion: reduce)" />
+				<img
+					src="/hero.svg"
+					width="600"
+					height="380"
+					fetchpriority="high"
+					alt="A ship flies once around a sphere: it breaks asteroids, turns hostile ships into allied satellites, takes a shield, aligns a node and returns to where it started."
+				/>
+			</picture>
+
 			{#if viewer}
 				<div class="user-info">
 					{#if viewer.avatar}
@@ -663,6 +674,21 @@
 		background-clip: text;
 		text-shadow: none;
 		filter: drop-shadow(0 0 20px rgba(0, 255, 136, 0.4));
+	}
+
+	.hero {
+		display: block;
+		margin: 0 auto var(--spacing-lg, 16px);
+		max-width: 600px;
+	}
+
+	.hero img {
+		display: block;
+		width: 100%;
+		/* The play button stays on the first screen of a short window. */
+		max-height: 42vh;
+		height: auto;
+		object-fit: contain;
 	}
 
 	.org-line {
