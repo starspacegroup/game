@@ -3,10 +3,18 @@
  * asset files to ship. The context is created lazily on the first user gesture
  * (browsers block audio before one). Mute persists in localStorage; M toggles.
  *
- * Music is a sequenced score that follows the game (see score.ts).
+ * Music is rendered layers that fade with the game (see mix.ts).
  */
 
-import { notesForStep, tempo, shotMidi, rootMidi, midiHz, type Mood, type Note } from './score';
+import { layerGains, cutoffHz, shotHz, midiHz, LAYERS, LOOP_SECONDS, MARGIN_SECONDS, LOW_HEALTH, type Layer, type Mood } from './mix';
+import base from './stems/base.mp3?url';
+import arp from './stems/arp.mp3?url';
+import drums from './stems/drums.mp3?url';
+import drive from './stems/drive.mp3?url';
+import lead from './stems/lead.mp3?url';
+import shimmer from './stems/shimmer.mp3?url';
+
+const FILES: Record<Layer, string> = { base, arp, drums, drive, lead, shimmer };
 
 const MUTE_KEY = 'starspace_muted';
 
@@ -34,7 +42,7 @@ function ensure(): AudioContext | null {
 		master.gain.value = muted ? 0 : 0.5;
 		master.connect(ctx.destination);
 		musicBus = ctx.createGain();
-		musicBus.gain.value = 0.35;
+		musicBus.gain.value = 0.55;
 		musicBus.connect(master);
 	}
 	if (ctx.state === 'suspended') void ctx.resume();
@@ -78,99 +86,97 @@ function noise(dur: number, opts: { gain?: number; freq?: number; q?: number } =
 }
 
 // ─── Music ──────────────────────────────────────────────────────────
-// score.ts says what to play; this schedules it a little ahead of time and
-// gives each voice its sound.
+// Six layers of one loop, started together. mix.ts says how loud each is.
 let mood: Mood = { wave: 1, threat: 0, align: null, health: 1 };
-let timer: ReturnType<typeof setInterval> | null = null;
-let step = 0;
-let nextAt = 0;
 let shots = 0;
-let noiseBuffer: AudioBuffer | null = null;
-const LOOKAHEAD = 0.2;
+let buffers: Promise<AudioBuffer[]> | null = null;
+let playing: {
+	sources: AudioBufferSourceNode[];
+	gains: GainNode[];
+	filter: BiquadFilterNode;
+	startedAt: number;
+	timer: ReturnType<typeof setInterval>;
+} | null = null;
+/** Raised by every stop, so a load that finishes late does not start playing. */
+let generation = 0;
+let starting = false;
 
-function voice(c: AudioContext, at: number, dur: number, peak: number, attack: number, freq: number, type: OscillatorType, cutoff?: number, slideTo?: number): void {
-	const o = c.createOscillator();
-	const g = c.createGain();
-	o.type = type;
-	o.frequency.setValueAtTime(freq, at);
-	if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, at + dur);
-	g.gain.setValueAtTime(0.0001, at);
-	g.gain.exponentialRampToValueAtTime(peak, at + attack);
-	g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-	if (cutoff) {
-		const f = c.createBiquadFilter();
-		f.type = 'lowpass';
-		f.frequency.value = cutoff;
-		o.connect(f).connect(g);
-	} else {
-		o.connect(g);
-	}
-	g.connect(musicBus!);
-	o.start(at);
-	o.stop(at + dur + 0.02);
+function loadLayers(c: AudioContext): Promise<AudioBuffer[]> {
+	buffers ??= Promise.all(
+		LAYERS.map(async (layer) => {
+			const response = await fetch(FILES[layer]);
+			return c.decodeAudioData(await response.arrayBuffer());
+		})
+	);
+	// A failed download is tried again next time.
+	buffers.catch(() => (buffers = null));
+	return buffers;
 }
 
-function hiss(c: AudioContext, at: number, dur: number, peak: number, type: BiquadFilterType, freq: number): void {
-	if (!noiseBuffer) {
-		noiseBuffer = c.createBuffer(1, Math.floor(c.sampleRate * 0.3), c.sampleRate);
-		const d = noiseBuffer.getChannelData(0);
-		for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-	}
-	const src = c.createBufferSource();
-	src.buffer = noiseBuffer;
-	const f = c.createBiquadFilter();
-	f.type = type;
-	f.frequency.value = freq;
-	const g = c.createGain();
-	g.gain.setValueAtTime(peak, at);
-	g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-	src.connect(f).connect(g).connect(musicBus!);
-	src.start(at);
-	src.stop(at + dur);
+function applyMood(): void {
+	if (!playing || !ctx) return;
+	const gains = layerGains(mood);
+	LAYERS.forEach((layer, i) => playing!.gains[i].gain.setTargetAtTime(gains[layer], ctx!.currentTime, 0.4));
+	playing.filter.frequency.setTargetAtTime(cutoffHz(mood), ctx.currentTime, 0.3);
 }
 
-function playNote(c: AudioContext, n: Note, at: number, stepDur: number): void {
-	const dur = n.len * stepDur;
-	const hz = n.midi ? midiHz(n.midi) : 0;
-	switch (n.voice) {
-		case 'kick': voice(c, at, 0.18, n.vel * 0.7, 0.004, 130, 'sine', undefined, 42); break;
-		case 'heart': voice(c, at, 0.22, n.vel * 0.6, 0.01, 75, 'sine', undefined, 45); break;
-		case 'snare': hiss(c, at, 0.14, n.vel * 0.3, 'bandpass', 1800); break;
-		case 'hat': hiss(c, at, 0.045, n.vel * 0.2, 'highpass', 7000); break;
-		case 'bass': voice(c, at, dur * 0.95, n.vel * 0.28, 0.01, hz, 'sawtooth', 320 + mood.threat * 900); break;
-		case 'pad': voice(c, at, dur, n.vel * 0.11, dur * 0.3, hz, 'triangle', 1200); break;
-		case 'lead': voice(c, at, dur, n.vel * 0.16, 0.02, hz, 'sine'); break;
-		case 'arp': voice(c, at, dur * 1.6, n.vel * 0.12, 0.005, hz, 'square', 2600); break;
-	}
+/** A heartbeat under the muffled music while the hull is low. */
+function heartbeat(): void {
+	if (muted || mood.health >= LOW_HEALTH || mood.health <= 0) return;
+	tone(70, 0.2, { gain: 0.35, slideTo: 45 });
+	tone(62, 0.2, { gain: 0.25, slideTo: 40, delay: 0.22 });
 }
 
-function schedule(): void {
-	const c = ctx;
-	if (!c || !musicBus || c.state !== 'running') return;
-	// After a stall (hidden tab), carry on from now instead of catching up.
-	if (nextAt < c.currentTime) nextAt = c.currentTime + 0.05;
-	while (nextAt < c.currentTime + LOOKAHEAD) {
-		const stepDur = 60 / tempo(mood) / 4;
-		if (!muted) for (const n of notesForStep(step, mood)) playNote(c, n, nextAt, stepDur);
-		step++;
-		nextAt += stepDur;
-	}
-}
-
-function startMusic(wave: number): void {
-	if (!ensure()) return;
+async function startMusic(wave: number): Promise<void> {
+	const c = ensure();
 	mood = { ...mood, wave };
-	if (!timer) {
-		step = 0;
-		nextAt = 0;
-		timer = setInterval(schedule, 50);
+	if (!c || !musicBus || playing || starting) return;
+	starting = true;
+	const mine = generation;
+	try {
+		const layers = await loadLayers(c);
+		if (mine !== generation || playing) return;
+		const filter = c.createBiquadFilter();
+		filter.type = 'lowpass';
+		filter.frequency.value = 18000;
+		filter.connect(musicBus);
+		const at = c.currentTime + 0.05;
+		const gains: GainNode[] = [];
+		const sources = layers.map((buffer) => {
+			const source = c.createBufferSource();
+			source.buffer = buffer;
+			source.loop = true;
+			source.loopStart = MARGIN_SECONDS;
+			source.loopEnd = MARGIN_SECONDS + LOOP_SECONDS;
+			const gain = c.createGain();
+			gain.gain.value = 0;
+			source.connect(gain).connect(filter);
+			source.start(at, MARGIN_SECONDS);
+			gains.push(gain);
+			return source;
+		});
+		let beat = 0;
+		const timer = setInterval(() => {
+			applyMood();
+			if (++beat % 6 === 0) heartbeat();
+		}, 150);
+		playing = { sources, gains, filter, startedAt: at, timer };
+		applyMood();
+	} catch {
+		// No music is better than no game.
+	} finally {
+		starting = false;
 	}
 }
 
 function stopMusic(): void {
-	if (timer) clearInterval(timer);
-	timer = null;
+	generation++;
 	mood = { wave: 1, threat: 0, align: null, health: 1 };
+	if (!playing) return;
+	clearInterval(playing.timer);
+	for (const source of playing.sources) source.stop();
+	playing.filter.disconnect();
+	playing = null;
 }
 
 export const sfx = {
@@ -186,7 +192,7 @@ export const sfx = {
 	/** Each shot plays the next note of the chord that is sounding. */
 	shoot(): void {
 		if (!throttle('shoot', 60)) return;
-		const hz = midiHz(shotMidi(mood.wave, step, shots++));
+		const hz = shotHz(playing && ctx ? Math.max(0, ctx.currentTime - playing.startedAt) : 0, shots++);
 		tone(hz, 0.09, { type: 'square', gain: 0.05, slideTo: hz * 0.75 });
 	},
 	enemyShoot(): void { if (throttle('eshoot', 120)) tone(300, 0.15, { type: 'sawtooth', gain: 0.05, slideTo: 150 }); },
@@ -197,9 +203,9 @@ export const sfx = {
 	nodeLock(): void { [392, 587, 784, 1175].forEach((f, i) => tone(f, 0.4, { type: 'sine', gain: 0.1, delay: i * 0.05 })); },
 	blink(): void { if (throttle('blink', 200)) tone(1600, 0.3, { type: 'sine', gain: 0.07, slideTo: 200 }); },
 	waveAdvance(wave: number): void {
-		const base = midiHz(rootMidi(wave)) * 4;
+		const base = midiHz(57 + Math.min(5, wave - 1));
 		[1, 1.25, 1.5, 2].forEach((r, i) => tone(base * r, 0.6, { type: 'triangle', gain: 0.12, delay: i * 0.12 }));
-		startMusic(wave);
+		void startMusic(wave);
 	},
 	death(): void { noise(1.2, { freq: 150, gain: 0.5, q: 0.5 }); tone(220, 1.2, { type: 'sawtooth', gain: 0.15, slideTo: 30 }); },
 	victory(): void {
