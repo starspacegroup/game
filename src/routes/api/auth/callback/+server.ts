@@ -1,6 +1,8 @@
 import { redirect } from '@sveltejs/kit';
 import { DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET } from '$env/static/private';
 import type { RequestHandler } from './$types';
+import { sealSession } from '$lib/server/access';
+import { sessionSecret } from '$lib/server/secret';
 
 interface DiscordTokenResponse {
   access_token: string;
@@ -18,11 +20,16 @@ interface DiscordUserResponse {
   email?: string;
 }
 
-export const GET: RequestHandler = async ({ url, cookies }) => {
+export const GET: RequestHandler = async ({ url, cookies, platform }) => {
   const code = url.searchParams.get('code');
 
   if (!code) {
     throw redirect(302, '/?error=no_code');
+  }
+
+  const secret = sessionSecret(platform);
+  if (!secret) {
+    throw redirect(302, '/?error=auth_unavailable');
   }
 
   try {
@@ -63,14 +70,14 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     const userData = await userResponse.json() as DiscordUserResponse;
 
     // Store session in HTTP-only cookie (persists across browser sessions)
-    const session = JSON.stringify({
+    const session = await sealSession({
       id: userData.id,
       username: userData.username,
       avatar: userData.avatar,
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
       expiresAt: Date.now() + tokenData.expires_in * 1000
-    });
+    }, secret);
 
     cookies.set('session', session, {
       path: '/',
@@ -80,17 +87,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
       maxAge: 60 * 60 * 24 * 30 // 30 days
     });
 
-    // Redirect back with user data for client-side hydration
-    const authData = encodeURIComponent(
-      JSON.stringify({
-        id: userData.id,
-        username: userData.username,
-        avatar: userData.avatar,
-        accessToken: tokenData.access_token
-      })
-    );
-
-    throw redirect(302, `/?auth=${authData}`);
+    // The page reads the user from the server session; nothing goes in the URL.
+    throw redirect(302, '/');
   } catch (e) {
     if ((e as { status?: number; }).status === 302) throw e;
     throw redirect(302, '/?error=auth_failed');

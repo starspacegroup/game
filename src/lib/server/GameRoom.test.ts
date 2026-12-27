@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameRoom } from './GameRoom';
+import { internalRequest } from './access';
+
+const KEY = 'test-secret-123456';
 
 function createState(sockets: WebSocket[] = []) {
   const values = new Map<string, unknown>();
@@ -28,10 +31,14 @@ describe('GameRoom storage lifecycle', () => {
   it('terminates sockets, deletes storage, and cancels the alarm', async () => {
     const socket = { close: vi.fn() } as unknown as WebSocket;
     const mock = createState([socket]);
-    const room = new GameRoom(mock.state);
+    const room = new GameRoom(mock.state, { SESSION_SECRET: KEY });
     await mock.ready();
 
-    const response = await room.fetch(new Request('https://internal/terminate', { method: 'POST' }));
+    const unsigned = await room.fetch(new Request('https://internal/terminate', { method: 'POST' }));
+    expect(unsigned.status).toBe(403);
+    expect(mock.storage.deleteAll).not.toHaveBeenCalled();
+
+    const response = await room.fetch(await internalRequest('/terminate', KEY));
 
     expect(response.status).toBe(200);
     expect(socket.close).toHaveBeenCalledWith(1000, 'Room terminated by admin');

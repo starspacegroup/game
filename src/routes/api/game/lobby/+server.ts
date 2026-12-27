@@ -1,4 +1,5 @@
 import type { RequestHandler } from './$types';
+import { withTicket } from '$lib/server/forward';
 
 export const GET: RequestHandler = async ({ request, platform }) => {
   // Check if this is a WebSocket upgrade request
@@ -17,5 +18,6 @@ export const GET: RequestHandler = async ({ request, platform }) => {
   const lobby = platform.env.GAME_LOBBY.get(id);
 
   // Forward the WebSocket upgrade to the Durable Object
-  return lobby.fetch(request);
+  // No ticket: the public list only, whatever the query says.
+  return lobby.fetch(await withTicket(request, null, undefined));
 };

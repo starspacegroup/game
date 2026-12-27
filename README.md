@@ -29,6 +29,16 @@ npm install
 npm run dev
 ```
 
+## Sign-in and identity
+
+- `SESSION_SECRET` must be set, with the same value, on the Pages project and on
+  `game-worker`. Without it nobody is signed in. Local dev uses a fixed dev value.
+- Sessions, socket tickets and calls to the Durable Objects are HMAC-signed
+  (`src/lib/server/signed.ts`). The objects trust no identity or internal call
+  without a signature, because older Pages builds share them.
+- The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
+  `npm run build:dafny`.
+
 ## Deployment to Cloudflare Pages
 
 1. Create a new GitHub repository and push this code

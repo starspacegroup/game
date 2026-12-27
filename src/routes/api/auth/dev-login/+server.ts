@@ -2,6 +2,8 @@ import { json, redirect } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import { devAvatarPath } from '$lib/devAvatar';
 import type { RequestHandler } from './$types';
+import { sealSession } from '$lib/server/access';
+import { DEV_SECRET } from '$lib/server/secret';
 
 /**
  * Virtual login — DEV ONLY.
@@ -22,11 +24,12 @@ function devUserId(username: string): string {
   return `dev-${slug || 'player'}`;
 }
 
-function mintSession(
+async function mintSession(
   cookies: import('@sveltejs/kit').Cookies,
   url: URL,
   username: string,
-  superAdmin: boolean
+  superAdmin: boolean,
+  platform: App.Platform | undefined
 ) {
   const id = devUserId(username);
   const user = {
@@ -39,14 +42,14 @@ function mintSession(
 
   cookies.set(
     'session',
-    JSON.stringify({
+    await sealSession({
       ...user,
       accessToken: 'dev',
       refreshToken: 'dev',
       expiresAt: Date.now() + THIRTY_DAYS * 1000,
       dev: true,
       superAdmin
-    }),
+    }, platform?.env?.SESSION_SECRET || DEV_SECRET),
     {
       path: '/',
       httpOnly: true,
@@ -60,7 +63,7 @@ function mintSession(
 }
 
 /** POST { username?, superAdmin? } → the user object, for client-side hydration. */
-export const POST: RequestHandler = async ({ request, cookies, url }) => {
+export const POST: RequestHandler = async ({ request, cookies, url, platform }) => {
   if (!dev) return new Response('Not found', { status: 404 });
 
   const body = await request.json().catch(() => ({})) as {
@@ -69,19 +72,19 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
   };
 
   const username = (body.username ?? '').trim().slice(0, 32) || 'Dev Player';
-  const user = mintSession(cookies, url, username, !!body.superAdmin);
+  const user = await mintSession(cookies, url, username, !!body.superAdmin, platform);
 
   return json({ user, superAdmin: !!body.superAdmin });
 };
 
 /** GET ?username=…&superAdmin=1 → sets the cookie and bounces to `/`. */
-export const GET: RequestHandler = async ({ url, cookies }) => {
+export const GET: RequestHandler = async ({ url, cookies, platform }) => {
   if (!dev) return new Response('Not found', { status: 404 });
 
   const username = (url.searchParams.get('username') ?? '').trim().slice(0, 32) || 'Dev Player';
   const superAdmin = url.searchParams.get('superAdmin') === '1';
 
-  mintSession(cookies, url, username, superAdmin);
+  await mintSession(cookies, url, username, superAdmin, platform);
 
   throw redirect(302, '/');
 };

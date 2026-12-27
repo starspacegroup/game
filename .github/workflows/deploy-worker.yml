@@ -7,6 +7,8 @@ on:
       - 'game-worker/**'
       - 'src/lib/server/**'
       - 'src/lib/shared/**'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
 
 jobs:
@@ -18,7 +20,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+
+      # The worker bundles src/lib/server, which imports root dependencies.
+      - name: Install app dependencies
+        run: npm ci
 
       - name: Install dependencies
         working-directory: game-worker

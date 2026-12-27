@@ -22,6 +22,7 @@ declare global {
 				GAME_ROOM: DurableObjectNamespace;
 				GAME_LOBBY: DurableObjectNamespace;
 				GAME_DATA: KVNamespace;
+				SESSION_SECRET?: string;
 			};
 			context: ExecutionContext;
 			caches: CacheStorage & { default: Cache; };
