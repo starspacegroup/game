@@ -238,6 +238,22 @@
 		};
 	});
 
+	/** How close the danger is and what the player is doing, for the music. */
+	function updateMusicMood(): void {
+		let nearest = Infinity;
+		for (const n of world.npcs) {
+			if (n.destroyed || n.converted) continue;
+			nearest = Math.min(nearest, sphereDistanceSq(world.player.position, n.position));
+		}
+		// Full at 12 units, silent from 55.
+		const threat = Math.max(0, Math.min(1, (55 - Math.sqrt(nearest)) / 43));
+		sfx.music.update({
+			threat: gameState.isAlive ? threat : 0,
+			align: gameState.nodeInRange?.align ?? null,
+			health: gameState.isAlive ? gameState.health / gameState.maxHealth : 1
+		});
+	}
+
 	/** A fresh hostile scaled to the current wave's threat. */
 	function makeHostileNpc(id: string, pos: THREE.Vector3): (typeof world.npcs)[number] {
 		const t = threatForWave(gameState.wave);
@@ -295,6 +311,7 @@
 			musicWave = gameState.wave;
 			sfx.music.start(musicWave);
 		}
+		updateMusicMood();
 
 		// In multiplayer, server is authoritative for entity simulation
 		const isMP = gameState.mode === 'multiplayer' && isConnected();

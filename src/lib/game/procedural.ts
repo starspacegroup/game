@@ -1,3 +1,4 @@
+import { threatForWave } from './threat';
 import * as THREE from 'three';
 import type { AsteroidData, NpcData, PuzzleNodeData, PowerUpData } from './world';
 import { SPHERE_RADIUS, PUZZLE_INTERIOR_RADIUS, randomSpherePosition, randomSpherePositionNear, getTangentFrame } from './world';
@@ -131,8 +132,9 @@ export function generateAsteroids(
 
 export function generateNpcs(
 	count: number,
-	_bounds?: { x: number; y: number; z: number; }
+	wave = 1
 ): NpcData[] {
+	const threat = threatForWave(wave);
 	const npcs: NpcData[] = [];
 	const playerStart = new THREE.Vector3(0, 0, SPHERE_RADIUS);
 	for (let i = 0; i < count; i++) {
@@ -143,9 +145,10 @@ export function generateNpcs(
 			velocity: new THREE.Vector3(0, 0, 0),
 			rotation: new THREE.Euler(0, 0, 0),
 			radius: 1.2,
-			health: 30,
-			maxHealth: 30,
-			shootCooldown: Math.random() * 2 + 1,
+			health: threat.health,
+			maxHealth: threat.health,
+			// A moment to get your bearings before the first shot.
+			shootCooldown: Math.random() * 2 + 3,
 			destroyed: false,
 			converted: false,
 			conversionProgress: 0,

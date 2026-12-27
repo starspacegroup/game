@@ -5,7 +5,7 @@ import { surfaceProximity, nodeInteractRange, projectToSphere, SPHERE_RADIUS } f
 import { isWaveSolved } from '../src/lib/game/puzzle';
 import { E8_TOTAL_WAVES } from '../src/lib/game/e8';
 import { NODE_ALIGN_RATE, NODE_CONNECT_DIST } from '../src/lib/shared/protocol';
-import { threatForWave } from '../src/lib/game/threat';
+import { threatForWave, PLAYER_LASER_DAMAGE } from '../src/lib/game/threat';
 import * as THREE from 'three';
 
 describe('waves', () => {
@@ -55,9 +55,13 @@ describe('waves', () => {
 });
 
 describe('threat', () => {
-	test('wave 1 is the original enemy', () => {
+	test('wave 1 already needs a fight', () => {
 		const t = threatForWave(1);
-		expect([t.health, t.damage, t.volley, t.homing, t.wellPull, t.blinkInterval]).toEqual([30, 15, 1, 0, 0, 0]);
+		expect(t.health).toBeGreaterThan(PLAYER_LASER_DAMAGE);
+		expect(t.minHostile).toBeGreaterThanOrEqual(2);
+		expect(t.shootInterval).toBeLessThan(4);
+		// Still gentle: single straight shots, no wells or blinks.
+		expect([t.volley, t.homing, t.wellPull, t.blinkInterval]).toEqual([1, 0, 0, 0]);
 	});
 
 	test('never gets easier from one wave to the next', () => {
