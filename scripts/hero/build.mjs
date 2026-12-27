@@ -4,4 +4,4 @@ import { hero, still } from './scene.mjs';
 
 const at = (name) => new URL(`../../static/${name}`, import.meta.url);
 writeFileSync(at('hero.svg'), hero());
-writeFileSync(at('hero-still.svg'), still(8));
+writeFileSync(at('hero-still.svg'), still(19));

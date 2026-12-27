@@ -452,6 +452,7 @@
 {:else if gameState.phase === 'welcome' || gameState.phase === 'gameover'}
 	<div class="welcome-overlay" role="dialog" aria-label="Welcome screen">
 		<div class="welcome-content">
+			<div class="masthead">
 			<div class="org-line">
 				<img src={logoUrl} alt="*Space logo" class="org-logo" />
 				<span class="org-name">*SPACE</span>
@@ -459,17 +460,20 @@
 			<h1 class="title">
 				<span class="title-game">GAME</span>
 			</h1>
+			</div>
 
 			<picture class="hero">
 				<source srcset="/hero-still.svg" media="(prefers-reduced-motion: reduce)" />
 				<img
 					src="/hero.svg"
 					width="600"
-					height="380"
+					height="460"
 					fetchpriority="high"
-					alt="A ship flies once around a sphere: it breaks asteroids, turns hostile ships into allied satellites, takes a shield, aligns a node and returns to where it started."
+					alt="Play seen from above: the ship shoots hostiles until they turn into satellites, picks up a shield and multi-shot, and holds a puzzle node while it slides into place."
 				/>
 			</picture>
+
+			<div class="side">
 
 			{#if viewer}
 				<div class="user-info">
@@ -622,6 +626,7 @@
 			<div class="footer">
 				<a href="https://starspace.group" target="_blank" rel="noopener noreferrer" class="footer-link">starspace.group</a>
 			</div>
+			</div>
 		</div>
 	</div>
 {/if}
@@ -686,7 +691,8 @@
 		display: block;
 		width: 100%;
 		/* The play button stays on the first screen of a short window. */
-		max-height: 42vh;
+		max-height: 46vh;
+		border-radius: 14px;
 		height: auto;
 		object-fit: contain;
 	}
@@ -1787,5 +1793,38 @@
 
 	.leaderboard-view-all:hover {
 		color: #00ff88;
+	}
+	/* Wide screens: words and buttons on the left, the game on the right. */
+	@media (min-width: 1024px) {
+		.welcome-content {
+			display: grid;
+			grid-template-columns: minmax(320px, 2fr) 3fr;
+			grid-template-rows: auto 1fr;
+			grid-template-areas: 'head hero' 'side hero';
+			column-gap: 48px;
+			max-width: 1280px;
+		}
+
+		.masthead {
+			grid-area: head;
+		}
+
+		.side {
+			grid-area: side;
+		}
+
+		.hero {
+			grid-area: hero;
+			align-self: start;
+			position: sticky;
+			top: 0;
+			width: 100%;
+			max-width: none;
+			margin: 0;
+		}
+
+		.hero img {
+			max-height: calc(100vh - 48px);
+		}
 	}
 </style>
