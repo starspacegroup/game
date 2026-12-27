@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { internalRequest, isInternal, openTicket, TICKET_HEADER } from './access';
 /**
  * Cloudflare Durable Object for the real-time game lobby.
  *
@@ -107,7 +108,8 @@ export class GameLobby implements DurableObject {
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
 
-      const isAdmin = url.searchParams.get('admin') === '1';
+      const ticket = await openTicket(request.headers.get(TICKET_HEADER), this.env.SESSION_SECRET);
+      const isAdmin = ticket?.admin === true;
       const tags = isAdmin ? ['admin'] : ['lobby'];
       this.state.acceptWebSocket(server, tags);
 
@@ -142,6 +144,11 @@ export class GameLobby implements DurableObject {
       this.maybeStartAdminPolling();
 
       return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (['/room-update', '/admin-status', '/rooms'].includes(url.pathname)
+      && !(await isInternal(request, this.env.SESSION_SECRET))) {
+      return new Response('Forbidden', { status: 403 });
     }
 
     // ── HTTP: room state updates from GameRoom / rooms API ──
@@ -421,7 +428,7 @@ export class GameLobby implements DurableObject {
       try {
         const doId = gameRoomNs.idFromName(roomId);
         const room = gameRoomNs.get(doId);
-        const response = await room.fetch('https://internal/admin-detail');
+        const response = await room.fetch(await internalRequest('/admin-detail', this.env.SESSION_SECRET));
         allDetails[roomId] = await response.json();
       } catch (e) {
         allDetails[roomId] = { error: String(e) };
@@ -451,7 +458,7 @@ export class GameLobby implements DurableObject {
 
       const doId = gameRoomNs.idFromName(roomId);
       const room = gameRoomNs.get(doId);
-      const response = await room.fetch('https://internal/admin-detail');
+      const response = await room.fetch(await internalRequest('/admin-detail', this.env.SESSION_SECRET));
       const detail = await response.json();
 
       const payload = JSON.stringify({

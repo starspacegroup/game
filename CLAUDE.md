@@ -146,6 +146,16 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 
 **Alignment and conversion are server-authoritative** (`shared/protocol.ts` holds the shared `NODE_ALIGN_RATE`/`NODE_CONNECT_DIST`). Clients predict locally and are corrected by the next state broadcast; they send nothing back. The `interact` message is a deliberate no-op — see the handler in `GameRoom.ts` before re-enabling it.
 
+## Sign-in and identity
+
+- `SESSION_SECRET` must be set, with the same value, on the Pages project and on
+  `game-worker`. Without it nobody is signed in. Local dev uses a fixed dev value.
+- Sessions, socket tickets and calls to the Durable Objects are HMAC-signed
+  (`src/lib/server/signed.ts`). The objects trust no identity or internal call
+  without a signature, because older Pages builds share them.
+- The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
+  `npm run build:dafny`.
+
 ## Platform Notes
 
 **Very important:** When you are on Windows (dev or otherwise) → never use `/dev/null`. Use `>nul` or `> NUL` or `1>nul 2>&1` instead.

@@ -27,12 +27,10 @@ export default {
       return lobby.fetch(request);
     }
 
-    // Route /admin-ws to GameLobby with admin flag (local dev bypass — auth is handled by SvelteKit in prod)
+    // Local dev proxy path. The lobby itself checks the admin ticket.
     if (url.pathname === '/admin-ws') {
       const id = env.GAME_LOBBY.idFromName('global');
-      const lobby = env.GAME_LOBBY.get(id);
-      url.searchParams.set('admin', '1');
-      return lobby.fetch(new Request(url.toString(), request));
+      return env.GAME_LOBBY.get(id).fetch(request);
     }
 
     // Route /ws WebSocket upgrades to the appropriate GameRoom DO

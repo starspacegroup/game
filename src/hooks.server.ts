@@ -5,6 +5,8 @@ import type { Handle } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 import { DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET } from '$env/static/private';
 import { tickSpaceBot } from '$lib/server/spacebot';
+import { openSession, sealSession, SESSION_MS } from '$lib/server/access';
+import { sessionSecret } from '$lib/server/secret';
 
 interface SessionData {
   id: string;
@@ -85,30 +87,38 @@ async function refreshDiscordToken(refreshToken: string): Promise<RefreshResult>
 export const handle: Handle = async ({ event, resolve }) => {
   const sessionCookie = event.cookies.get('session');
 
+  // A socket upgrade answers with the object's own response, whose headers cannot
+  // change. Do not touch or refresh the cookie there; the next page request does.
+  const isUpgrade = event.request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+
   if (sessionCookie) {
     try {
-      let session = JSON.parse(sessionCookie) as SessionData;
+      const secret = sessionSecret(event.platform);
+      // Signed by us, not expired, and no dev session outside dev — or nothing.
+      const opened = await openSession<SessionData>(sessionCookie, secret, dev);
+      if (!opened || !secret) {
+        // Without a secret keep the cookie: the fault is ours, not the player's.
+        if (secret && !isUpgrade) event.cookies.delete('session', { path: '/' });
+        return resolve(event);
+      }
+      let session: SessionData = opened;
 
       if (session.dev) {
         // Virtual session from /api/auth/dev-login. There is no Discord behind
         // it, so skip the refresh path — a fake refresh token would 400 and
-        // nuke the cookie. Outside dev such a cookie is not a session at all.
-        if (!dev) {
-          event.cookies.delete('session', { path: '/' });
-          return resolve(event);
-        }
+        // nuke the cookie.
         event.locals.devSuperAdmin = session.superAdmin === true;
-      } else if (session.expiresAt < Date.now() + 5 * 60 * 1000) {
+      } else if (!isUpgrade && session.expiresAt < Date.now() + 5 * 60 * 1000) {
         // Refresh token if expired (with 5 min buffer)
         const result = await refreshDiscordToken(session.refreshToken);
         if (result.session) {
           session = result.session;
-          event.cookies.set('session', JSON.stringify(session), {
+          event.cookies.set('session', await sealSession(session, secret), {
             path: '/',
             httpOnly: true,
             secure: event.url.protocol === 'https:',
             sameSite: 'lax',
-            maxAge: 60 * 60 * 24 * 30
+            maxAge: SESSION_MS / 1000
           });
         } else if (result.permanent) {
           // Refresh token is permanently invalid — clear session
@@ -125,7 +135,7 @@ export const handle: Handle = async ({ event, resolve }) => {
         avatar: session.avatar
       };
     } catch {
-      event.cookies.delete('session', { path: '/' });
+      if (!isUpgrade) event.cookies.delete('session', { path: '/' });
     }
   }
 

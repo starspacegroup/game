@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { internalRequest, isInternal, openTicket, TICKET_HEADER, type Ticket } from './access';
 /**
  * Cloudflare Durable Object for real-time multiplayer game room
  * Server-authoritative game state with 20 tick/sec simulation
@@ -435,6 +436,11 @@ export class GameRoom implements DurableObject {
     }
 
     // HTTP endpoints for debugging/status
+    if (['/admin-detail', '/configure', '/terminate'].includes(url.pathname)
+      && !(await isInternal(request, this.env.SESSION_SECRET))) {
+      return new Response('Forbidden', { status: 403 });
+    }
+
     if (url.pathname === '/status') {
       // Use sessions.size for actual connected players (not stored players
       // who may have disconnected but whose state is kept for rejoin)
@@ -595,8 +601,6 @@ export class GameRoom implements DurableObject {
       // wakes makes that permanent rather than self-healing after IDLE_TTL_MS.
       try { await this.state.storage.deleteAlarm(); } catch { /* already gone */ }
       await this.state.storage.deleteAll();
-      // deleteAll() leaves alarms scheduled; cancel this room's wake-up too.
-      try { await this.state.storage.deleteAlarm(); } catch { /* already gone */ }
 
       return Response.json({ success: true });
     }
@@ -604,7 +608,13 @@ export class GameRoom implements DurableObject {
     return new Response('Game Room Durable Object', { status: 200 });
   }
 
-  private handleWebSocket(_request: Request, url: URL): Response {
+  private async handleWebSocket(request: Request, url: URL): Promise<Response> {
+    // Who this is comes from a ticket Pages signed, never from the client.
+    const ticket = await openTicket(request.headers.get(TICKET_HEADER), this.env.SESSION_SECRET);
+    if (!ticket) {
+      return new Response('Sign in to play multiplayer', { status: 401 });
+    }
+
     // Reject connections to ended/terminated rooms
     if (this.roomEnded) {
       const pair = new WebSocketPair();
@@ -634,6 +644,7 @@ export class GameRoom implements DurableObject {
 
     // Accept the WebSocket
     this.state.acceptWebSocket(server);
+    server.serializeAttachment({ auth: ticket });
 
     // Extract room code from URL if provided
     const roomCode = url.searchParams.get('room');
@@ -1351,8 +1362,11 @@ export class GameRoom implements DurableObject {
 
     switch (data.type) {
       case 'join': {
-        const playerId = data.id;
-        const username = data.username || 'Player';
+        // `data.id` and `data.username` are ignored: they are only claims.
+        const auth = (ws.deserializeAttachment() as { auth?: Ticket } | null)?.auth;
+        if (!auth) break;
+        const playerId = auth.id;
+        const username = auth.username || 'Player';
 
         // Kick any existing session for the same player ID (prevents
         // the same Discord account from joining on multiple devices).
@@ -1382,7 +1396,7 @@ export class GameRoom implements DurableObject {
         // Stamp identity onto the socket itself. This is what survives an
         // eviction — see restoreSessions().
         try {
-          ws.serializeAttachment({ id: playerId, username });
+          ws.serializeAttachment({ auth, id: playerId, username });
         } catch {
           // Attachment unavailable (older runtime); recovery degrades to the
           // pre-existing behaviour rather than breaking the join.
@@ -1393,7 +1407,7 @@ export class GameRoom implements DurableObject {
           this.lobbyPlayers.set(playerId, {
             id: playerId,
             username,
-            avatarUrl: data.avatarUrl
+            avatarUrl: auth.avatarUrl
           });
 
           // Set host if first player (in case configure wasn't called)
@@ -1426,8 +1440,8 @@ export class GameRoom implements DurableObject {
         }
 
         // Store avatar URL if provided
-        if (data.avatarUrl) {
-          player.avatarUrl = data.avatarUrl;
+        if (auth.avatarUrl) {
+          player.avatarUrl = auth.avatarUrl;
         }
 
         // Start game loop if first player
@@ -2133,11 +2147,7 @@ export class GameRoom implements DurableObject {
       const lobbyId = lobbyBinding.idFromName('global');
       const lobby = lobbyBinding.get(lobbyId);
 
-      await lobby.fetch(new Request('https://internal/room-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete', roomId: this.roomCode })
-      })).catch(() => { /* best-effort */ });
+      await lobby.fetch(await internalRequest('/room-update', this.env.SESSION_SECRET, { action: 'delete', roomId: this.roomCode })).catch(() => { /* best-effort */ });
     } catch {
       // Lobby binding unavailable — ignore
     }
@@ -2158,10 +2168,7 @@ export class GameRoom implements DurableObject {
       const lobbyId = lobbyBinding.idFromName('global');
       const lobby = lobbyBinding.get(lobbyId);
 
-      await lobby.fetch(new Request('https://internal/room-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      await lobby.fetch(await internalRequest('/room-update', this.env.SESSION_SECRET, {
           action: 'archive',
           archivedRoom: {
             id: this.roomCode,
@@ -2174,8 +2181,7 @@ export class GameRoom implements DurableObject {
             playerIds: playerList.map(p => p.id),
             eventLog: this.eventLog
           }
-        })
-      })).catch(() => { /* best-effort */ });
+        })).catch(() => { /* best-effort */ });
     } catch {
       // Lobby binding unavailable — ignore
     }
@@ -2206,11 +2212,7 @@ export class GameRoom implements DurableObject {
       };
 
       // Fire-and-forget — don't await in the hot path
-      lobby.fetch(new Request('https://internal/room-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'upsert', room: roomInfo })
-      })).catch(() => { /* best-effort */ });
+      internalRequest('/room-update', this.env.SESSION_SECRET, { action: 'upsert', room: roomInfo }).then((r) => lobby.fetch(r)).catch(() => { /* best-effort */ });
     } catch {
       // Lobby binding unavailable — ignore
     }

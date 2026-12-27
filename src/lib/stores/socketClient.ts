@@ -143,7 +143,7 @@ export function connectToServer(room: string = 'default'): void {
       reconnectAttempts = 0;
       gameState.mode = 'multiplayer';
 
-      // Generate or reuse player ID
+      // The server takes the identity from the session; this is the same value.
       if (!playerId) {
         playerId = authState.userId || generatePlayerId();
       }
