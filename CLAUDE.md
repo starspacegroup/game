@@ -169,7 +169,14 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 
 ## Key Conventions
 
-- SSR is disabled on the game page (`+page.ts: export const ssr = false`)
+- The menu is rendered on the server and must not import Three.js. Anything that
+  needs the world model goes in `game/session.ts` or `components/InGame.svelte`,
+  loaded through `game/lazy.ts`
+- Things that exist in numbers (puzzle nodes, asteroids, shots) are one
+  `InstancedMesh` each. Ships and pickups share geometry. Do not add or remove
+  lights during play, and do not put large arrays in `$state` (use `$state.raw`
+  or a plain variable)
+- Render resolution comes from `game/quality.ts`; no `backdrop-filter` over the canvas
 - Constants use `SCREAMING_SNAKE_CASE` (e.g., `SHOOT_COOLDOWN`, `LASER_SPEED`)
 - Stores use Svelte 5 `$state` class pattern (not writable stores)
 - Three.js objects use Threlte's `<T>` component with `bind:ref` for direct manipulation
