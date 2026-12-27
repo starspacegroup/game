@@ -54,12 +54,17 @@ class AuthStore {
   }
 
   get avatarUrl(): string | null {
-    if (!this.userId || !this.avatar) return null;
-    // Dev virtual sessions (/api/auth/dev-login) store a ready-made URL rather
-    // than a Discord avatar hash — pass those through as-is.
-    if (this.avatar.startsWith('/') || this.avatar.startsWith('http')) return this.avatar;
-    return `https://cdn.discordapp.com/avatars/${this.userId}/${this.avatar}.png`;
+    return avatarUrlFor(this.userId, this.avatar);
   }
+}
+
+/** Where a user's picture lives, or null when they have none. */
+export function avatarUrlFor(userId: string | null, avatar: string | null): string | null {
+  if (!userId || !avatar) return null;
+  // Dev virtual sessions (/api/auth/dev-login) store a ready-made URL rather
+  // than a Discord avatar hash — pass those through as-is.
+  if (avatar.startsWith('/') || avatar.startsWith('http')) return avatar;
+  return `https://cdn.discordapp.com/avatars/${userId}/${avatar}.png`;
 }
 
 export const authState = new AuthStore();

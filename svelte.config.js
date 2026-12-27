@@ -5,6 +5,8 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 const config = {
 	preprocess: vitePreprocess(),
 	kit: {
+		// Small stylesheets go into the HTML, so the menu paints without waiting.
+		inlineStyleThreshold: 40000,
 		adapter: adapter({
 			routes: {
 				include: ['/*'],

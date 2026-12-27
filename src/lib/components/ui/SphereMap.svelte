@@ -14,8 +14,16 @@
 
 	onMount(() => {
 		ctx = canvas.getContext('2d')!;
+		// A dozen times a second is plenty for a map, and it redraws a whole grid.
+		let drawnAt = 0;
 		function draw() {
 			if (!ctx) return;
+			const now = performance.now();
+			if (now - drawnAt < 80) {
+				animFrame = requestAnimationFrame(draw);
+				return;
+			}
+			drawnAt = now;
 			ctx.clearRect(0, 0, SIZE, SIZE);
 
 			const { lat, lon } = toSpherical(world.player.position);

@@ -15,6 +15,10 @@ const MAX_ENTRIES = 100;
 // In-memory fallback for local dev when KV is not available
 let devLeaderboard: LeaderboardEntry[] = [];
 
+// The same list for everyone, so a browser may reuse it for a short while. The
+// death screen asks with `cache: 'no-store'` to see the score it just sent.
+const CACHE = { 'cache-control': 'public, max-age=30, stale-while-revalidate=300' };
+
 /** GET /api/leaderboard — public, no auth required */
 export const GET: RequestHandler = async ({ platform, url }) => {
   const limitParam = url.searchParams.get('limit');
@@ -28,7 +32,7 @@ export const GET: RequestHandler = async ({ platform, url }) => {
   try {
     const raw = await platform.env.GAME_DATA.get(LEADERBOARD_KEY);
     const entries: LeaderboardEntry[] = raw ? JSON.parse(raw) : [];
-    return json({ entries: entries.slice(0, limit) });
+    return json({ entries: entries.slice(0, limit) }, { headers: CACHE });
   } catch {
     return json({ entries: [] });
   }

@@ -1,0 +1,7 @@
+# Unhashed files. Hashed build output gets its own year-long rule from SvelteKit.
+/*.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/favicon.svg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/manifest.json
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800

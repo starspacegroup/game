@@ -441,7 +441,6 @@
 		background: rgba(0, 16, 32, 0.82);
 		border: 1px solid rgba(0, 255, 204, 0.45);
 		border-radius: 6px;
-		backdrop-filter: blur(4px);
 		font-family: var(--hud-font, monospace);
 		white-space: nowrap;
 		pointer-events: none;
@@ -512,7 +511,6 @@
 		align-items: center;
 		gap: 6px;
 		animation: hint-slide-in 0.25s ease-out;
-		backdrop-filter: blur(4px);
 		white-space: nowrap;
 		overflow: hidden;
 		pointer-events: none;

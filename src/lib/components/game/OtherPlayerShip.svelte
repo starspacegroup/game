@@ -24,6 +24,8 @@
 	// Avatar system
 	const AVATAR_SIZE = 1.25; // 50% of ship width (2.5)
 	const AVATAR_CANVAS_SIZE = 128;
+	/** A sprite with no picture draws as a white square, so it stays hidden. */
+	let hasAvatar = $state(false);
 	let avatarTexture: THREE.CanvasTexture | undefined;
 	let avatarLoaded = false;
 	let lastAvatarUrl = '';
@@ -61,6 +63,7 @@
 				avatarTexture.image = canvas;
 			}
 			avatarTexture.needsUpdate = true;
+			hasAvatar = true;
 			avatarLoaded = true;
 
 			if (avatarSprite) {
@@ -89,6 +92,7 @@
 
 	// Track last drawn state
 	let lastUsername = '';
+	let lastFrameDrawn = 0;
 	let lastBuffKey = '';
 
 	// Load the ship texture
@@ -324,10 +328,12 @@
 		const displayedPct = maxHealth > 0 ? displayedHealth / maxHealth : 0;
 		const healthAnimating = Math.abs(displayedHealth - health) > 0.5;
 		const flashing = healthFlashTimer > 0;
-		const needsRedraw = player.username !== lastUsername || buffKey !== lastBuffKey || healthAnimating || flashing;
+		const needsRedraw = player.username !== lastUsername || buffKey !== lastBuffKey || healthAnimating || flashing || now - lastFrameDrawn > 500;
 
-		if (needsRedraw) {
+		// Each redraw uploads a texture, so animations run at 15 a second.
+		if ((now - lastFrameDrawn > 66) && (needsRedraw)) {
 			lastUsername = player.username;
+			lastFrameDrawn = now;
 			lastBuffKey = buffKey;
 
 			drawLabel(player.username, displayedPct, healthFlashType, healthFlashTimer, buffTypes);
@@ -336,8 +342,11 @@
 			labelSprite.scale.set(4, hasBuffs ? 1.8 : 1.25, 1);
 
 			if (labelTexture) {
-				(labelSprite.material as THREE.SpriteMaterial).map = labelTexture;
-				(labelSprite.material as THREE.SpriteMaterial).needsUpdate = true;
+				const material = labelSprite.material as THREE.SpriteMaterial;
+				if (material.map !== labelTexture) {
+					material.map = labelTexture;
+					material.needsUpdate = true;
+				}
 			}
 		}
 	});
@@ -368,6 +377,7 @@
 		position.z={0.15}
 		scale={[AVATAR_SIZE, AVATAR_SIZE, 1]}
 		bind:ref={avatarSprite}
+		visible={hasAvatar}
 	>
 		<T.SpriteMaterial transparent depthTest={true} depthWrite={false} opacity={0.9} />
 	</T.Sprite>

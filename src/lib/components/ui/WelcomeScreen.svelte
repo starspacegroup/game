@@ -1,17 +1,8 @@
 <script lang="ts">
-	import { gameState, loadSoloWave } from '$lib/stores/gameState.svelte';
-	import { authState } from '$lib/stores/authState.svelte';
-	import { resetWorld, world } from '$lib/game/world';
-	import { deathReplay } from '$lib/stores/deathReplay.svelte';
+	import { gameState } from '$lib/stores/gameState.svelte';
+	import { authState, avatarUrlFor } from '$lib/stores/authState.svelte';
 	import logoUrl from '$lib/assets/logo.png';
-	import {
-		generateAsteroids,
-		generateNpcs,
-		generatePuzzleNodes,
-		generatePowerUps,
-		resetIdCounter
-	} from '$lib/game/procedural';
-	import { connectToServer, disconnect, sendSetPrivacy, sendStartGame } from '$lib/stores/socketClient';
+	import { loadSession } from '$lib/game/lazy';
 	import { connectLobby, disconnectLobby, lobbyState, removeRoomFromLobby, reconnectLobby, type LobbyRoomInfo } from '$lib/stores/lobbyClient.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
@@ -36,57 +27,32 @@
 
 	let deletingRoomId = $state<string | null>(null);
 
-	onMount(async () => {
-		// If not logged in yet, try server session (from layout data)
-		{
-			const serverUser = $page.data.user;
-			if (serverUser) {
-				authState.setUser({
-					id: serverUser.id,
-					username: serverUser.username,
-					avatar: serverUser.avatar
-				});
-				authState.setSuperAdmin(!!$page.data.isSuperAdmin);
-			}
+	// Before the browser takes over, the store is empty (and is shared between
+	// requests on the server), so the first render reads the page data.
+	let mounted = $state(false);
+	const viewer = $derived.by(() => {
+		if (mounted) {
+			return authState.isLoggedIn ? { name: authState.username, avatar: authState.avatarUrl } : null;
 		}
+		const user = $page.data.user;
+		return user ? { name: user.username, avatar: avatarUrlFor(user.id, user.avatar) } : null;
+	});
 
-		// If still not logged in, try localStorage
-		if (!authState.isLoggedIn) {
-			authState.loadFromStorage();
-
-			// Verify localStorage auth against server — if server session is gone,
-			// clear stale client-side auth to prevent "ghost" login state
-			if (authState.isLoggedIn) {
-				try {
-					const res = await fetch('/api/auth/me');
-					const data = await res.json() as { user?: { id: string; username: string; avatar: string | null } | null };
-					if (!data.user) {
-						// Server has no session — localStorage is stale
-						authState.logout();
-					}
-				} catch {
-					// Server unreachable — keep localStorage auth as fallback
-				}
-			}
+	onMount(() => {
+		// The page is rendered on the server with the current session, so that is
+		// the truth: copy it into the store, or drop a stale stored sign-in.
+		const serverUser = $page.data.user;
+		if (serverUser) {
+			authState.setUser({
+				id: serverUser.id,
+				username: serverUser.username,
+				avatar: serverUser.avatar
+			});
+			authState.setSuperAdmin(!!$page.data.isSuperAdmin);
+		} else {
+			authState.logout();
 		}
-
-		// Final fallback: ask the server directly (covers edge cases
-		// where cookie exists but layout data wasn't hydrated)
-		if (!authState.isLoggedIn) {
-			try {
-				const res = await fetch('/api/auth/me');
-				const data = await res.json() as { user?: { id: string; username: string; avatar: string | null } | null };
-				if (data.user) {
-					authState.setUser({
-						id: data.user.id,
-						username: data.user.username,
-						avatar: data.user.avatar
-					});
-				}
-			} catch {
-				// Server unreachable — stay logged out
-			}
-		}
+		mounted = true;
 
 		// Fetch available multiplayer rooms
 		connectLobby();
@@ -171,7 +137,7 @@
 		}
 	}
 
-	function enterLobby(roomId: string): void {
+	async function enterLobby(roomId: string): Promise<void> {
 		if (!roomId) {
 			lobbyJoinError = 'Invalid room link.';
 			return;
@@ -179,21 +145,18 @@
 
 		lobbyJoinError = null;
 
-		// Disconnect any existing connection
-		disconnect();
+		const session = await loadSession();
 
-		// Reset state
-		resetIdCounter();
-		resetWorld();
-		deathReplay.fullReset();
-		gameState.reset();
+		// Disconnect any existing connection
+		session.disconnect();
+		session.resetRun();
 
 		// Set phase to lobby
 		gameState.phase = 'lobby';
 		gameState.mode = 'multiplayer';
 
 		// Connect to the room's WebSocket (join message will be sent automatically)
-		connectToServer(roomId);
+		session.connectToServer(roomId);
 
 		// Clear any existing timeout
 		if (lobbyJoinTimeout) clearTimeout(lobbyJoinTimeout);
@@ -203,7 +166,7 @@
 		lobbyJoinTimeout = setTimeout(() => {
 			if (gameState.phase === 'lobby' && !gameState.lobbyState) {
 				// Never received lobby state — room is likely gone
-				disconnect();
+				session.disconnect();
 				gameState.phase = 'welcome';
 				gameState.mode = 'solo';
 				lobbyJoinError = 'Could not connect to room. It may have ended or been deleted.';
@@ -240,12 +203,13 @@
 
 	function togglePrivacy(): void {
 		if (!gameState.lobbyState) return;
-		sendSetPrivacy(!gameState.lobbyState.isPrivate);
+		const isPrivate = !gameState.lobbyState.isPrivate;
+		loadSession().then((session) => session.sendSetPrivacy(isPrivate));
 	}
 
 	function handleStartGame(): void {
 		requestFullscreen();
-		sendStartGame();
+		loadSession().then((session) => session.sendStartGame());
 	}
 
 	function leaveLobby(): void {
@@ -254,7 +218,7 @@
 			lobbyJoinTimeout = null;
 		}
 		lobbyJoinError = null;
-		disconnect();
+		loadSession().then((session) => session.disconnect());
 		gameState.lobbyState = null;
 		gameState.phase = 'welcome';
 		gameState.mode = 'solo';
@@ -311,42 +275,22 @@
 		}
 	}
 
-	function startGame(mode: 'solo' | 'multiplayer' = 'solo', roomId?: string): void {
+	async function startGame(mode: 'solo' | 'multiplayer' = 'solo', roomId?: string): Promise<void> {
+		// Fullscreen needs the click itself, so ask before anything is awaited.
 		requestFullscreen();
+		const session = await loadSession();
 		// Disconnect any existing multiplayer connection before resetting
-		disconnect();
-
-		// Reset everything
-		resetIdCounter();
-		resetWorld();
-		deathReplay.fullReset();
-
-		gameState.reset();
+		session.disconnect();
+		session.resetRun();
 
 		// Only generate world locally for solo mode
 		// For multiplayer, server will send full world state
-		if (mode === 'solo') {
-			// Resume from the solo checkpoint. Earlier waves' fragments were
-			// already granted when they were cleared.
-			gameState.wave = loadSoloWave();
-			gameState.fragmentUnlockedForWave = gameState.wave - 1;
-			// Spawn enough entities to feel populated across the sphere
-			world.asteroids = generateAsteroids(400);
-			world.npcs = generateNpcs(gameState.npcCount);
-			world.puzzleNodes = generatePuzzleNodes(gameState.wave);
-			world.powerUps = generatePowerUps(80);
-			gameState.mode = 'solo';
-		}
+		if (mode === 'solo') session.prepareSoloWorld();
 		gameState.phase = 'playing';
 
 		// Connect to multiplayer if requested
 		if (mode === 'multiplayer') {
-			connectToServer(roomId || 'default');
-		}
-
-		// Request fullscreen on mobile
-		if (gameState.isMobile) {
-			document.documentElement.requestFullscreen?.().catch(() => {});
+			session.connectToServer(roomId || 'default');
 		}
 	}
 
@@ -516,12 +460,12 @@
 				<span class="title-game">GAME</span>
 			</h1>
 
-			{#if authState.isLoggedIn}
+			{#if viewer}
 				<div class="user-info">
-					{#if authState.avatarUrl}
-						<img src={authState.avatarUrl} alt="avatar" class="avatar" />
+					{#if viewer.avatar}
+						<img src={viewer.avatar} alt="avatar" class="avatar" />
 					{/if}
-					<span class="username">{authState.username}</span>
+					<span class="username">{viewer.name}</span>
 					<button class="logout-btn" onclick={logout}>Logout</button>
 				</div>
 
@@ -564,12 +508,12 @@
 					{#if lobbyJoinError}
 						<div class="lobby-error">{lobbyJoinError}</div>
 					{/if}
-					<button class="start-btn multiplayer-btn" onclick={createMultiplayerRoom} disabled={creatingRoom}>
+					<button class="start-btn multiplayer-btn" onclick={createMultiplayerRoom} disabled={!mounted || creatingRoom}>
 						{creatingRoom ? 'CREATING...' : 'CREATE NEW MULTIPLAYER ROOM'}
 					</button>
 					<span class="mode-separator" aria-hidden="true">-or-</span>
 
-					<button class="start-btn solo-btn" onclick={() => startGame('solo')}>
+					<button class="start-btn solo-btn" disabled={!mounted} onclick={() => startGame('solo')}>
 						PLAY SOLO
 					</button>
 				</div>
@@ -670,7 +614,7 @@
 	.welcome-overlay {
 		position: fixed;
 		inset: 0;
-		background: radial-gradient(ellipse at center, rgba(0, 10, 30, 0.92) 0%, rgba(0, 0, 10, 0.98) 100%);
+		background: radial-gradient(ellipse at center, rgba(0, 10, 30, 0.55) 0%, rgba(0, 0, 10, 0.85) 100%);
 		display: flex;
 		align-items: flex-start;
 		justify-content: center;

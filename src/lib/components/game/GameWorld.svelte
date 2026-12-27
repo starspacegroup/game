@@ -4,9 +4,9 @@
 	import FollowCamera from './FollowCamera.svelte';
 	import PlayerShip from './PlayerShip.svelte';
 	import OtherPlayerShip from './OtherPlayerShip.svelte';
-	import Asteroid from './Asteroid.svelte';
+	import Asteroids from './Asteroids.svelte';
 	import NpcShip from './NpcShip.svelte';
-	import LaserBeam from './LaserBeam.svelte';
+	import Lasers from './Lasers.svelte';
 	import Starfield from './Starfield.svelte';
 	import PuzzleStructure from './PuzzleStructure.svelte';
 	import PowerUp from './PowerUp.svelte';
@@ -20,6 +20,7 @@
 		generatePowerUps,
 		resetIdCounter
 	} from '$lib/game/procedural';
+	import { RENDER_DISTANCE_SQ } from '$lib/game/render';
 	import { checkCollisions } from '$lib/game/collision';
 	import { checkPuzzleProgress, isPuzzleSolved, isWaveSolved, findNearestPuzzleNode, generateHint } from '$lib/game/puzzle';
 	import { E8_TOTAL_WAVES } from '$lib/game/e8';
@@ -126,7 +127,7 @@
 
 			// Always fetch top scores so the death screen shows the leaderboard
 			try {
-				const topRes = await fetch('/api/leaderboard?limit=5');
+				const topRes = await fetch('/api/leaderboard?limit=5', { cache: 'no-store' });
 				if (topRes.ok) {
 					const topData = await topRes.json() as { entries: { userId: string; username: string; score: number; wave: number }[] };
 					gameState.leaderboardTop = topData.entries ?? [];
@@ -136,10 +137,6 @@
 			gameState.leaderboardError = 'Could not reach server';
 		}
 	}
-
-	// Render distance for entities - beyond this they're culled (chord distance on sphere)
-	// On a sphere with R=200, chord dist ~100 covers about 29° of arc
-	const RENDER_DISTANCE = 100;
 
 	/** Unlock the next E8 fragment via the secrets API */
 	async function unlockFragment(): Promise<void> {
@@ -189,20 +186,11 @@
 		}
 	}
 
-	// Initialize the game world on sphere surface
-	resetIdCounter();
-	resetWorld();
-	world.asteroids = generateAsteroids(100);
-	world.npcs = generateNpcs(gameState.npcCount);
-	world.puzzleNodes = generatePuzzleNodes(gameState.wave);
-	world.powerUps = generatePowerUps(50);
-
-	// Reactive entity lists (controls which components are rendered)
-	// Entities render at their wrapped position relative to player automatically
-	let asteroidIds = $state(world.asteroids.map((a) => a.id));
-	let npcIds = $state(world.npcs.map((n) => n.id));
-	let laserIds = $state<string[]>([]);
-	let powerUpIds = $state(world.powerUps.map((p) => p.id));
+	// Reactive entity lists (controls which components are rendered). The world
+	// itself is filled before this view loads: by session.ts in solo, by the
+	// server in multiplayer. The first frame fills these lists.
+	let npcIds = $state<string[]>([]);
+	let powerUpIds = $state<string[]>([]);
 	let otherPlayerIds = $state<string[]>([]);
 
 	// Score popups for kill feedback
@@ -228,7 +216,8 @@
 	let spawnTimer = 0;
 	let nextLaserId = 0;
 	let collisionCooldown = 0;
-	let listUpdateTimer = 0;
+	// Starts past the interval, so the first frame lists what is in range.
+	let listUpdateTimer = 1;
 
 	const SHOOT_COOLDOWN = 0.15;
 	const LASER_SPEED = 35;
@@ -282,7 +271,6 @@
 	const _npcPerp = new THREE.Vector3();
 	const _npcTangent = new THREE.Vector3();
 	const _surfaceTarget = new THREE.Vector3();
-	const RENDER_DISTANCE_SQ = RENDER_DISTANCE * RENDER_DISTANCE;
 
 	// Main game loop
 	useTask((delta) => {
@@ -1039,24 +1027,10 @@
 		const pp = world.player.position;
 
 		// Build new ID lists in single passes (avoids filter+map double iteration)
-		const newAsteroidIds: string[] = [];
-		for (const a of world.asteroids) {
-			if (!a.destroyed && sphereDistanceSq(pp, a.position) <= RENDER_DISTANCE_SQ) {
-				newAsteroidIds.push(a.id);
-			}
-		}
-
 		const newNpcIds: string[] = [];
 		for (const n of world.npcs) {
 			if (!n.destroyed && (n.converted || sphereDistanceSq(pp, n.position) <= RENDER_DISTANCE_SQ)) {
 				newNpcIds.push(n.id);
-			}
-		}
-
-		const newLaserIds: string[] = [];
-		for (const l of world.lasers) {
-			if (l.life > 0 && sphereDistanceSq(pp, l.position) <= RENDER_DISTANCE_SQ) {
-				newLaserIds.push(l.id);
 			}
 		}
 
@@ -1068,9 +1042,7 @@
 		}
 
 		// Only reassign (trigger Svelte reactivity) if contents actually changed
-		if (!idsEqual(newAsteroidIds, asteroidIds)) asteroidIds = newAsteroidIds;
 		if (!idsEqual(newNpcIds, npcIds)) npcIds = newNpcIds;
-		if (!idsEqual(newLaserIds, laserIds)) laserIds = newLaserIds;
 		if (!idsEqual(newPowerUpIds, powerUpIds)) powerUpIds = newPowerUpIds;
 
 		// Update other players and remove stale ones (no update in 5 seconds)
@@ -1240,9 +1212,7 @@
 {/each}
 
 <!-- Asteroids -->
-{#each asteroidIds as id (id)}
-	<Asteroid {id} />
-{/each}
+<Asteroids />
 
 <!-- NPCs -->
 {#each npcIds as id (id)}
@@ -1250,9 +1220,7 @@
 {/each}
 
 <!-- Lasers -->
-{#each laserIds as id (id)}
-	<LaserBeam {id} />
-{/each}
+<Lasers />
 
 <!-- Power-ups -->
 {#each powerUpIds as id (id)}

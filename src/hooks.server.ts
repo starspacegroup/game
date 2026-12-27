@@ -99,7 +99,12 @@ export const handle: Handle = async ({ event, resolve }) => {
       if (!opened || !secret) {
         // Without a secret keep the cookie: the fault is ours, not the player's.
         if (secret && !isUpgrade) event.cookies.delete('session', { path: '/' });
-        return resolve(event);
+        const response = await resolve(event);
+  // Pages carry the signed-in name, so no shared cache may keep them.
+  if (response.headers.get('content-type')?.startsWith('text/html')) {
+    response.headers.set('cache-control', 'private, no-cache');
+  }
+  return response;
       }
       let session: SessionData = opened;
 
