@@ -82,6 +82,16 @@ class GameStore {
 	/** Nodes aligned in the current wave, and how many the wave needs. */
 	nodesAligned = $state(0);
 	nodesInWave = $state(0);
+	/**
+	 * Direction to the nearest unaligned node of the current wave, relative to
+	 * the screen (0 = right, PI/2 = up), and its surface distance. Null when a
+	 * node is already in range or none is left. Nodes are scattered across a
+	 * 200-radius sphere and only ~6% of it is in reach of one, so without a
+	 * pointer a player wandered and the wave never advanced.
+	 */
+	/** Sound muted (mirrors sfx; M toggles). */
+	muted = $state(typeof localStorage !== 'undefined' && localStorage.getItem('starspace_muted') === '1');
+	nodeGuide = $state<{ angle: number; dist: number; } | null>(null);
 	showChat = $state(false);
 	messages = $state<{ sender: string; text: string; time: number; }[]>([]);
 	isMobile = $state(false);
@@ -324,6 +334,7 @@ class GameStore {
 		this.nodeInRange = null;
 		this.nodesAligned = 0;
 		this.nodesInWave = 0;
+		this.nodeGuide = null;
 		this.messages = [];
 		this.convertedNpcCount = 0;
 		this.hints = [];
@@ -371,3 +382,25 @@ const PICKUP_META: Record<string, { label: string; icon: string; color: string; 
 };
 
 export const gameState = new GameStore();
+
+// ─── Solo checkpoint ────────────────────────────────────────────────
+// The highest wave reached in solo, kept across deaths and reloads so a
+// player never has to redo waves they already cleared.
+const SOLO_WAVE_KEY = 'starspace_soloWave';
+
+export function loadSoloWave(): number {
+	try {
+		const n = parseInt(localStorage.getItem(SOLO_WAVE_KEY) ?? '1', 10);
+		return Number.isFinite(n) && n >= 1 && n <= 6 ? n : 1;
+	} catch {
+		return 1;
+	}
+}
+
+export function saveSoloWave(wave: number): void {
+	try {
+		localStorage.setItem(SOLO_WAVE_KEY, String(Math.max(1, Math.min(6, wave))));
+	} catch {
+		/* storage unavailable: progress lasts for this page only */
+	}
+}

@@ -45,7 +45,6 @@
 		background: rgba(0, 8, 20, 0.85);
 		border: 1px solid var(--accent-border);
 		border-radius: 12px;
-		backdrop-filter: blur(8px);
 		animation: notif-enter 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards,
 		           notif-exit 0.5s ease-in 1.8s forwards;
 		position: relative;

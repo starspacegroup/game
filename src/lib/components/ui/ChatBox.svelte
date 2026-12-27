@@ -111,7 +111,6 @@
 		overflow: hidden;
 		display: flex;
 		flex-direction: column;
-		backdrop-filter: blur(4px);
 	}
 
 	.chat-messages {

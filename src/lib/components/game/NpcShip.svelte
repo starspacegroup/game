@@ -1,3 +1,16 @@
+<script module lang="ts">
+	import * as SHARED from 'three';
+
+	// One copy of each shape for every ship.
+	const bodyGeometry = new SHARED.ConeGeometry(0.5, 1.8, 4);
+	const outlineGeometry = new SHARED.WireframeGeometry(new SHARED.ConeGeometry(0.6, 2.0, 4));
+	const wingGeometry = new SHARED.BoxGeometry(0.8, 0.06, 0.4);
+	const signalGeometry = new SHARED.RingGeometry(0.8, 1.0, 16);
+	const coreGeometry = new SHARED.SphereGeometry(0.3, 8, 8);
+	const barGeometry = new SHARED.PlaneGeometry(1.8, 0.16);
+	const convertingGeometry = new SHARED.RingGeometry(1.2, 1.5, 8);
+</script>
+
 <script lang="ts">
 	import { T, useTask } from '@threlte/core';
 	import * as THREE from 'three';
@@ -18,6 +31,7 @@
 	// Track conversion state for reactive visuals
 	let isConverted = $state(false);
 	let conversionProgress = $state(0);
+	let hullFrac = $state(1);
 
 	// Cached objects for per-frame updates (avoid allocations)
 	const _facingAxis = new THREE.Vector3(0, 0, 1);
@@ -42,6 +56,10 @@
 		// Apply facing rotation in tangent plane
 		_facingQuat.setFromAxisAngle(_facingAxis, data.rotation.z);
 		group.quaternion.multiply(_facingQuat);
+
+		// Hull bar: only for damaged hostiles
+		const frac = data.maxHealth > 0 ? data.health / data.maxHealth : 1;
+		if (Math.abs(frac - hullFrac) > 0.01) hullFrac = frac;
 
 		// Update conversion state
 		isConverted = data.converted;
@@ -94,7 +112,7 @@
 <T.Group bind:ref={group}>
 	<!-- Main body -->
 	<T.Mesh rotation.x={Math.PI}>
-		<T.ConeGeometry args={[0.5, 1.8, 4]} />
+		<T is={bodyGeometry} dispose={false} />
 		<T.MeshStandardMaterial
 			color={bodyColor}
 			emissive={emissiveColor}
@@ -105,12 +123,12 @@
 	</T.Mesh>
 	<!-- Wireframe targeting/data indicator -->
 	<T.LineSegments rotation.x={Math.PI}>
-		<T.WireframeGeometry args={[new THREE.ConeGeometry(0.6, 2.0, 4)]} />
+		<T is={outlineGeometry} dispose={false} />
 		<T.LineBasicMaterial color={wireframeColor} transparent opacity={isConverted ? 0.7 : 0.5} />
 	</T.LineSegments>
 	<!-- Wings/Solar panels -->
 	<T.Mesh position={[-0.8, -0.2, 0]}>
-		<T.BoxGeometry args={[0.8, 0.06, 0.4]} />
+		<T is={wingGeometry} dispose={false} />
 		<T.MeshStandardMaterial 
 			color={isConverted ? '#006644' : '#442200'} 
 			emissive={isConverted ? '#00ff88' : '#ff3311'} 
@@ -118,7 +136,7 @@
 		/>
 	</T.Mesh>
 	<T.Mesh position={[0.8, -0.2, 0]}>
-		<T.BoxGeometry args={[0.8, 0.06, 0.4]} />
+		<T is={wingGeometry} dispose={false} />
 		<T.MeshStandardMaterial 
 			color={isConverted ? '#006644' : '#442200'} 
 			emissive={isConverted ? '#00ff88' : '#ff3311'} 
@@ -128,21 +146,37 @@
 	
 	{#if isConverted}
 		<!-- Data transmission ring - shows the NPC is transmitting hints -->
-		<T.Mesh rotation.x={Math.PI / 2} position.y={-0.5}>
-			<T.RingGeometry args={[0.8 + Math.sin(dataStreamPhase) * 0.2, 1.0 + Math.sin(dataStreamPhase) * 0.2, 16]} />
+		<T.Mesh
+			rotation.x={Math.PI / 2}
+			position.y={-0.5}
+			scale={1 + Math.sin(dataStreamPhase) * 0.22}
+		>
+			<T is={signalGeometry} dispose={false} />
 			<T.MeshBasicMaterial color="#00ffaa" transparent opacity={0.3 + Math.sin(dataStreamPhase * 2) * 0.2} side={2} />
 		</T.Mesh>
 		<!-- Inner data core glow -->
 		<T.Mesh>
-			<T.SphereGeometry args={[0.3, 8, 8]} />
+			<T is={coreGeometry} dispose={false} />
 			<T.MeshBasicMaterial color="#00ffcc" transparent opacity={0.5 + Math.sin(dataStreamPhase * 3) * 0.3} />
 		</T.Mesh>
 	{/if}
 	
+	{#if !isConverted && conversionProgress === 0 && hullFrac < 0.999}
+		<!-- Hull bar: later waves take several hits, so show the damage landing -->
+		<T.Mesh position={[0, 1.6, 0.2]}>
+			<T is={barGeometry} dispose={false} />
+			<T.MeshBasicMaterial color="#330800" transparent opacity={0.7} side={2} />
+		</T.Mesh>
+		<T.Mesh position={[-0.9 + 0.9 * hullFrac, 1.6, 0.21]} scale.x={Math.max(0.001, hullFrac)}>
+			<T is={barGeometry} dispose={false} />
+			<T.MeshBasicMaterial color="#ff5522" side={2} />
+		</T.Mesh>
+	{/if}
+
 	{#if conversionProgress > 0 && !isConverted}
 		<!-- Conversion effect - spinning data particles -->
 		<T.Mesh rotation.z={dataStreamPhase * 2}>
-			<T.RingGeometry args={[1.2, 1.5, 8]} />
+			<T is={convertingGeometry} dispose={false} />
 			<T.MeshBasicMaterial color="#aaff00" transparent opacity={conversionProgress * 0.8} side={2} />
 		</T.Mesh>
 	{/if}

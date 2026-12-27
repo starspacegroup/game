@@ -4,14 +4,14 @@
 	import FollowCamera from './FollowCamera.svelte';
 	import PlayerShip from './PlayerShip.svelte';
 	import OtherPlayerShip from './OtherPlayerShip.svelte';
-	import Asteroid from './Asteroid.svelte';
+	import Asteroids from './Asteroids.svelte';
 	import NpcShip from './NpcShip.svelte';
-	import LaserBeam from './LaserBeam.svelte';
+	import Lasers from './Lasers.svelte';
 	import Starfield from './Starfield.svelte';
 	import PuzzleStructure from './PuzzleStructure.svelte';
 	import PowerUp from './PowerUp.svelte';
 	import HexGrid from './HexGrid.svelte';
-	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
+	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, surfaceProximity, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
 	import { deathReplay } from '$lib/stores/deathReplay.svelte';
 	import {
 		generateAsteroids,
@@ -20,11 +20,14 @@
 		generatePowerUps,
 		resetIdCounter
 	} from '$lib/game/procedural';
+	import { RENDER_DISTANCE_SQ } from '$lib/game/render';
 	import { checkCollisions } from '$lib/game/collision';
 	import { checkPuzzleProgress, isPuzzleSolved, isWaveSolved, findNearestPuzzleNode, generateHint } from '$lib/game/puzzle';
 	import { E8_TOTAL_WAVES } from '$lib/game/e8';
 	import { NODE_ALIGN_RATE, NODE_CONNECT_DIST, SATELLITE_ALIGN_RATE } from '$lib/shared/protocol';
-	import { gameState } from '$lib/stores/gameState.svelte';
+	import { threatForWave, PLAYER_LASER_DAMAGE } from '$lib/game/threat';
+	import { sfx } from '$lib/audio/sfx';
+	import { gameState, saveSoloWave } from '$lib/stores/gameState.svelte';
 	import { inputState } from '$lib/stores/inputState.svelte';
 	import { sendPosition, setInput, sendFire, isConnected } from '$lib/stores/socketClient';
 	import { authState } from '$lib/stores/authState.svelte';
@@ -124,7 +127,7 @@
 
 			// Always fetch top scores so the death screen shows the leaderboard
 			try {
-				const topRes = await fetch('/api/leaderboard?limit=5');
+				const topRes = await fetch('/api/leaderboard?limit=5', { cache: 'no-store' });
 				if (topRes.ok) {
 					const topData = await topRes.json() as { entries: { userId: string; username: string; score: number; wave: number }[] };
 					gameState.leaderboardTop = topData.entries ?? [];
@@ -134,10 +137,6 @@
 			gameState.leaderboardError = 'Could not reach server';
 		}
 	}
-
-	// Render distance for entities - beyond this they're culled (chord distance on sphere)
-	// On a sphere with R=200, chord dist ~100 covers about 29° of arc
-	const RENDER_DISTANCE = 100;
 
 	/** Unlock the next E8 fragment via the secrets API */
 	async function unlockFragment(): Promise<void> {
@@ -187,20 +186,11 @@
 		}
 	}
 
-	// Initialize the game world on sphere surface
-	resetIdCounter();
-	resetWorld();
-	world.asteroids = generateAsteroids(100);
-	world.npcs = generateNpcs(gameState.npcCount);
-	world.puzzleNodes = generatePuzzleNodes(gameState.wave);
-	world.powerUps = generatePowerUps(50);
-
-	// Reactive entity lists (controls which components are rendered)
-	// Entities render at their wrapped position relative to player automatically
-	let asteroidIds = $state(world.asteroids.map((a) => a.id));
-	let npcIds = $state(world.npcs.map((n) => n.id));
-	let laserIds = $state<string[]>([]);
-	let powerUpIds = $state(world.powerUps.map((p) => p.id));
+	// Reactive entity lists (controls which components are rendered). The world
+	// itself is filled before this view loads: by session.ts in solo, by the
+	// server in multiplayer. The first frame fills these lists.
+	let npcIds = $state<string[]>([]);
+	let powerUpIds = $state<string[]>([]);
 	let otherPlayerIds = $state<string[]>([]);
 
 	// Score popups for kill feedback
@@ -226,13 +216,53 @@
 	let spawnTimer = 0;
 	let nextLaserId = 0;
 	let collisionCooldown = 0;
-	let listUpdateTimer = 0;
+	// Starts past the interval, so the first frame lists what is in range.
+	let listUpdateTimer = 1;
 
 	const SHOOT_COOLDOWN = 0.15;
 	const LASER_SPEED = 35;
 	const LASER_LIFE = 2;
 	const NPC_SPEED = 6;
 	const NPC_SHOOT_RATE = 5;
+	let musicWave = 0;
+	$effect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+				gameState.muted = sfx.toggleMute();
+			}
+		};
+		window.addEventListener('keydown', onKey);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			sfx.music.stop();
+		};
+	});
+
+	/** A fresh hostile scaled to the current wave's threat. */
+	function makeHostileNpc(id: string, pos: THREE.Vector3): (typeof world.npcs)[number] {
+		const t = threatForWave(gameState.wave);
+		return {
+			id,
+			position: pos,
+			velocity: new THREE.Vector3(0, 0, 0),
+			rotation: new THREE.Euler(0, 0, 0),
+			radius: 1.2,
+			health: t.health,
+			maxHealth: t.health,
+			shootCooldown: 2 + Math.random() * 2,
+			destroyed: false,
+			converted: false,
+			conversionProgress: 0,
+			targetNodeId: null,
+			orbitAngle: Math.random() * Math.PI * 2,
+			orbitDistance: 5 + Math.random() * 3,
+			hintTimer: 3 + Math.random() * 2,
+			hintData: null,
+			blinkTimer: t.blinkInterval > 0 ? t.blinkInterval * (0.5 + Math.random()) : undefined
+		};
+	}
+	const _wellDir = new THREE.Vector3();
+	const _homeDir = new THREE.Vector3();
 
 	// Pooled temp vectors for game loop (avoid per-frame allocations)
 	const _oldPos = new THREE.Vector3();
@@ -241,7 +271,6 @@
 	const _npcPerp = new THREE.Vector3();
 	const _npcTangent = new THREE.Vector3();
 	const _surfaceTarget = new THREE.Vector3();
-	const RENDER_DISTANCE_SQ = RENDER_DISTANCE * RENDER_DISTANCE;
 
 	// Main game loop
 	useTask((delta) => {
@@ -261,6 +290,11 @@
 
 		// Clamp delta to avoid physics explosions on tab-switch
 		const dt = Math.min(delta, 0.1);
+
+		if (musicWave !== gameState.wave) {
+			musicWave = gameState.wave;
+			sfx.music.start(musicWave);
+		}
 
 		// In multiplayer, server is authoritative for entity simulation
 		const isMP = gameState.mode === 'multiplayer' && isConnected();
@@ -395,6 +429,7 @@
 			const shotCount = hasMultishot ? 2 : 1;
 			const offsets = hasMultishot ? [-0.5, 0.5] : [0];
 			
+			sfx.shoot();
 			for (const offset of offsets) {
 				const spreadAngle = angle + offset * SPREAD_RAD;
 				const shotDir = east.clone().multiplyScalar(Math.cos(spreadAngle)).addScaledVector(north, Math.sin(spreadAngle));
@@ -426,6 +461,14 @@
 	function updateLasers(dt: number): void {
 		for (let i = world.lasers.length - 1; i >= 0; i--) {
 			const laser = world.lasers[i];
+			// Homing shots bend toward the player along the surface.
+			if (laser.homing && laser.owner !== 'player') {
+				const { dx, dy, dz, dist } = sphereDirection(laser.position, world.player.position);
+				if (dist > 0.5 && dist < 60) {
+					_homeDir.set(dx / dist, dy / dist, dz / dist);
+					laser.direction.lerp(_homeDir, Math.min(1, laser.homing * dt)).normalize();
+				}
+			}
 			laser.position.addScaledVector(laser.direction, laser.speed * dt);
 			laser.life -= dt;
 			
@@ -512,7 +555,31 @@
 			// sphereDirection returns a tangent-plane vector in WORLD-space (dx,dy,dz).
 			// Use it directly as a 3D velocity direction instead of incorrectly decomposing
 			// dx/dy as east/north components (which only works at spawn).
+			const threat = threatForWave(gameState.wave);
+			const NPC_SPEED = 6 * threat.speedMul;
+
+			// Blink-jump: fold space and reappear just off the player's flank.
+			if (npc.blinkTimer !== undefined && threat.blinkInterval > 0) {
+				npc.blinkTimer -= dt;
+				if (npc.blinkTimer <= 0) {
+					npc.blinkTimer = threat.blinkInterval * (0.6 + Math.random() * 0.8);
+					if (sphereDistance(npc.position, world.player.position) < 90) {
+						npc.position.copy(randomSpherePositionNear(world.player.position, 12, 18));
+						sfx.blink();
+						npc.shootCooldown = Math.min(npc.shootCooldown, 0.6);
+					}
+				}
+			}
+
 			const { dx, dy, dz, dist } = sphereDirection(npc.position, world.player.position);
+
+			// Gravity well: drag the player toward this hostile.
+			if (threat.wellPull > 0 && dist > 3 && dist < threat.wellRange && gameState.isAlive) {
+				const pull = threat.wellPull * (1 - dist / threat.wellRange);
+				_wellDir.set(-dx / dist, -dy / dist, -dz / dist);
+				world.player.position.addScaledVector(_wellDir, pull * dt);
+				projectToSphere(world.player.position);
+			}
 
 			if (dist > 0.01) {
 				if (dist > 2.5) {
@@ -539,21 +606,30 @@
 
 			// NPC shooting
 			npc.shootCooldown -= dt;
-			if (npc.shootCooldown <= 0 && dist < 40) {
-				npc.shootCooldown = NPC_SHOOT_RATE + Math.random();
+			if (npc.shootCooldown <= 0 && dist < threat.fireRange) {
+				npc.shootCooldown = threat.shootInterval * (NPC_SHOOT_RATE / 5) + Math.random();
 				// Fire toward player: tangent vector is already the correct 3D direction
 				const fireDir = dist > 0.01
 					? new THREE.Vector3(dx / dist, dy / dist, dz / dist)
 					: getTangentFrame(npc.position).east.clone();
-				world.lasers.push({
-					id: `laser_${nextLaserId++}`,
-					position: npc.position.clone(),
-					direction: fireDir,
-					speed: LASER_SPEED * 0.5,
-					life: LASER_LIFE * 0.7,
-					owner: npc.id,
-					radius: 0.2
-				});
+				const normal = npc.position.clone().normalize();
+				const side = new THREE.Vector3().crossVectors(normal, fireDir);
+				if (dist < 30) sfx.enemyShoot();
+				for (let k = 0; k < threat.volley; k++) {
+					const off = threat.volley > 1 ? (k / (threat.volley - 1) - 0.5) * threat.spreadRad : 0;
+					const dir = fireDir.clone().multiplyScalar(Math.cos(off)).addScaledVector(side, Math.sin(off)).normalize();
+					world.lasers.push({
+						id: `laser_${nextLaserId++}`,
+						position: npc.position.clone(),
+						direction: dir,
+						speed: LASER_SPEED * 0.5 * threat.laserSpeedMul,
+						life: LASER_LIFE * 0.7,
+						owner: npc.id,
+						radius: 0.2,
+						damage: threat.damage,
+						homing: threat.homing || undefined
+					});
+				}
 			}
 		}
 	}
@@ -651,7 +727,15 @@
 				const hitDist = laser.radius + npc.radius + 1.0;
 				if (sphereDistanceSq(laser.position, npc.position) < hitDist * hitDist) {
 					laser.life = 0;
+					npc.health -= PLAYER_LASER_DAMAGE;
+					if (npc.health > 0) {
+						if (gameState.isAlive) gameState.score += 5;
+						sfx.hit();
+						break;
+					}
+					npc.health = 0;
 					npc.conversionProgress = 0.01;
+					sfx.convert();
 					const points = 25;
 					if (gameState.isAlive) gameState.score += points;
 					spawnScorePopup(npc.position.x, npc.position.y, npc.position.z, points);
@@ -676,10 +760,11 @@
 					const laser = world.lasers.find((l) => l.id === event.entityA);
 					if (laser) {
 						laser.life = 0;
-						const rawDmg = 15;
+						const rawDmg = laser.damage ?? 15;
 						const overflow = gameState.applyShieldDamage(rawDmg);
 						if (overflow > 0) {
 							gameState.health = Math.max(0, gameState.health - overflow);
+							sfx.damage();
 							world.player.health = gameState.health;
 							gameState.flashDamage();
 						}
@@ -692,6 +777,7 @@
 					const npcOverflow = gameState.applyShieldDamage(npcDmg);
 					if (npcOverflow > 0) {
 						gameState.health = Math.max(0, gameState.health - npcOverflow);
+						sfx.damage();
 						world.player.health = gameState.health;
 						gameState.flashDamage();
 					}
@@ -721,6 +807,7 @@
 					const pu = world.powerUps.find((p) => p.id === event.entityB);
 					if (pu && !pu.collected) {
 						pu.collected = true;
+						sfx.pickup();
 						switch (pu.type) {
 							case 'health': {
 								const healAmount = 25;
@@ -788,6 +875,7 @@
 						node.position.lerp(node.targetPosition, NODE_ALIGN_RATE);
 						if (node.position.distanceTo(node.targetPosition) < NODE_CONNECT_DIST) {
 							node.connected = true;
+							sfx.nodeLock();
 							// Confirm the lock-in on the puzzle's own channel. Without
 							// this a node simply stopped glowing and nothing said the
 							// player had achieved anything.
@@ -812,9 +900,52 @@
 		const waveNodes = world.puzzleNodes.filter((n) => n.wave === gameState.wave);
 		gameState.nodesInWave = waveNodes.length;
 		gameState.nodesAligned = waveNodes.filter((n) => n.connected).length;
+		updateNodeGuide(inRange !== null);
 	}
 
+	/** Point the HUD at the nearest unaligned node of this wave. */
+	function updateNodeGuide(hasNodeInRange: boolean): void {
+		let best: (typeof world.puzzleNodes)[number] | null = null;
+		let bestDist = Infinity;
+		const pp = world.player.position;
+		for (const n of world.puzzleNodes) {
+			if (n.connected || n.wave !== gameState.wave) continue;
+			const d = surfaceProximity(pp, n.position);
+			if (d < bestDist) { bestDist = d; best = n; }
+		}
+		if (!best || hasNodeInRange) {
+			if (gameState.nodeGuide) gameState.nodeGuide = null;
+			return;
+		}
+		// Screen right is the player frame's east, screen up its north.
+		_guideVec.copy(best.position);
+		projectToSphere(_guideVec);
+		_guideVec.sub(pp);
+		const { east, north } = getPlayerFrame(pp);
+		const angle = Math.atan2(_guideVec.dot(north), _guideVec.dot(east));
+		const prev = gameState.nodeGuide;
+		if (!prev || Math.abs(prev.angle - angle) > 0.02 || Math.abs(prev.dist - bestDist) > 0.5) {
+			gameState.nodeGuide = { angle, dist: bestDist };
+		}
+	}
+	const _guideVec = new THREE.Vector3();
+
 	function updatePuzzle(): void {
+		// After the full-lattice reveal closes, solo rolls into a fresh lattice.
+		// Twelve fragments take two complete runs, so the game should carry on
+		// rather than leave the player on a finished wave 6.
+		if (gameState.mode === 'solo' && gameState.puzzleSolved && !gameState.solveSequenceActive) {
+			gameState.puzzleSolved = false;
+			gameState.wave = 1;
+			gameState.fragmentUnlockedForWave = 0;
+			saveSoloWave(1);
+			resetIdCounter();
+			world.puzzleNodes = generatePuzzleNodes(1);
+			sfx.waveAdvance(1);
+			musicWave = 1;
+			gameState.addHint('system', '⬡ A new lattice forms. Wave 1 — align it again.');
+			return;
+		}
 		gameState.puzzleProgress = checkPuzzleProgress(world.puzzleNodes, gameState.wave);
 
 		// Check if the current wave is solved
@@ -841,6 +972,9 @@
 				const waveBonus = gameState.wave * 500;
 				if (gameState.isAlive) gameState.score += waveBonus;
 				gameState.wave++;
+				if (gameState.mode === 'solo') saveSoloWave(gameState.wave);
+				sfx.waveAdvance(gameState.wave);
+				musicWave = gameState.wave;
 
 				// Generate new puzzle nodes for the next wave
 				// (preserves connected nodes from previous waves)
@@ -851,24 +985,7 @@
 				const extraNpcs = gameState.wave;
 				for (let i = 0; i < extraNpcs; i++) {
 					const pos = randomSpherePositionNear(world.player.position, 40, 90);
-					world.npcs.push({
-						id: `npc_wave${gameState.wave}_${i}`,
-						position: pos,
-						velocity: new THREE.Vector3(0, 0, 0),
-						rotation: new THREE.Euler(0, 0, 0),
-						radius: 1.2,
-						health: 30 + gameState.wave * 5,
-						maxHealth: 30 + gameState.wave * 5,
-						shootCooldown: Math.max(1, 3 - gameState.wave * 0.2) + Math.random() * 2,
-						destroyed: false,
-						converted: false,
-						conversionProgress: 0,
-						targetNodeId: null,
-						orbitAngle: Math.random() * Math.PI * 2,
-						orbitDistance: 5 + Math.random() * 3,
-						hintTimer: 3 + Math.random() * 2,
-						hintData: null
-					});
+					world.npcs.push(makeHostileNpc(`npc_wave${gameState.wave}_${i}`, pos));
 				}
 
 				// Add wave-advance message. Waves are contiguous bands of the root
@@ -876,9 +993,22 @@
 				// activate "shell N" — it says how much bigger the next one is.
 				const nextCount = world.puzzleNodes.filter((n) => n.wave === gameState.wave).length;
 				gameState.addHint('system', `⬡ Wave ${gameState.wave} — ${nextCount} vertices to align. +${waveBonus} points`);
+				const threat = threatForWave(gameState.wave);
+				if (threat.announce) gameState.addHint('system', `⚠ ${threat.announce}`);
+				// Existing hostiles upgrade too, so the wave change is felt at once.
+				for (const n of world.npcs) {
+					if (n.destroyed || n.converted) continue;
+					const frac = n.health / n.maxHealth;
+					n.maxHealth = threat.health;
+					n.health = Math.max(1, threat.health * frac);
+					if (threat.blinkInterval > 0 && n.blinkTimer === undefined) n.blinkTimer = threat.blinkInterval * Math.random();
+				}
 			} else {
 				// All E8 waves complete — full lattice solved!
 				gameState.puzzleSolved = true;
+				sfx.victory();
+				// A finished lattice starts the next solo run from wave 1.
+				if (gameState.mode === 'solo') saveSoloWave(1);
 				if (gameState.isAlive) gameState.score += 5000;
 				gameState.addHint('system', '✦ E8 LATTICE COMPLETE — 240 vertices aligned! +5000 points');
 
@@ -897,24 +1027,10 @@
 		const pp = world.player.position;
 
 		// Build new ID lists in single passes (avoids filter+map double iteration)
-		const newAsteroidIds: string[] = [];
-		for (const a of world.asteroids) {
-			if (!a.destroyed && sphereDistanceSq(pp, a.position) <= RENDER_DISTANCE_SQ) {
-				newAsteroidIds.push(a.id);
-			}
-		}
-
 		const newNpcIds: string[] = [];
 		for (const n of world.npcs) {
 			if (!n.destroyed && (n.converted || sphereDistanceSq(pp, n.position) <= RENDER_DISTANCE_SQ)) {
 				newNpcIds.push(n.id);
-			}
-		}
-
-		const newLaserIds: string[] = [];
-		for (const l of world.lasers) {
-			if (l.life > 0 && sphereDistanceSq(pp, l.position) <= RENDER_DISTANCE_SQ) {
-				newLaserIds.push(l.id);
 			}
 		}
 
@@ -926,9 +1042,7 @@
 		}
 
 		// Only reassign (trigger Svelte reactivity) if contents actually changed
-		if (!idsEqual(newAsteroidIds, asteroidIds)) asteroidIds = newAsteroidIds;
 		if (!idsEqual(newNpcIds, npcIds)) npcIds = newNpcIds;
-		if (!idsEqual(newLaserIds, laserIds)) laserIds = newLaserIds;
 		if (!idsEqual(newPowerUpIds, powerUpIds)) powerUpIds = newPowerUpIds;
 
 		// Update other players and remove stale ones (no update in 5 seconds)
@@ -982,29 +1096,12 @@
 		}
 
 		// Spawn new hostile NPCs if too few hostile ones remain (scales with wave)
-		const minHostile = Math.max(1, gameState.wave);
+		const minHostile = threatForWave(gameState.wave).minHostile;
 		const hostileNpcs = world.npcs.filter((n) => !n.destroyed && !n.converted && n.conversionProgress === 0);
 		if (hostileNpcs.length < minHostile) {
 			// Add a new hostile NPC far from the player (off-screen)
 			const pos = randomSpherePositionNear(world.player.position, 55, 100);
-			world.npcs.push({
-				id: `npc_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-				position: pos,
-				velocity: new THREE.Vector3(0, 0, 0),
-				rotation: new THREE.Euler(0, 0, 0),
-				radius: 1.2,
-				health: 30,
-				maxHealth: 30,
-				shootCooldown: 2 + Math.random() * 2,
-				destroyed: false,
-				converted: false,
-				conversionProgress: 0,
-				targetNodeId: null,
-				orbitAngle: Math.random() * Math.PI * 2,
-				orbitDistance: 5 + Math.random() * 3,
-				hintTimer: 3 + Math.random() * 2,
-				hintData: null
-			});
+			world.npcs.push(makeHostileNpc(`npc_${Date.now()}_${Math.random().toString(36).slice(2)}`, pos));
 		}
 
 		// Recycle collected power-ups — reposition them away from the player
@@ -1047,6 +1144,7 @@
 	function checkGameOver(): void {
 		if (gameState.health <= 0 && !gameState.multiplayerDead) {
 			gameState.health = 0;
+			sfx.death();
 
 			// Capture final stats before reset (for death screen + leaderboard)
 			gameState.finalScore = gameState.score;
@@ -1057,11 +1155,14 @@
 				submitSoloScore(gameState.score, gameState.wave);
 			}
 
-			// Reset score, wave, and puzzle state after capturing finals
+			// Reset score after capturing finals. Solo keeps its wave (a death
+			// is a setback, not a wipe); multiplayer's wave is the server's.
 			gameState.score = 0;
-			gameState.wave = 1;
-			gameState.puzzleProgress = 0;
-			gameState.puzzleSolved = false;
+			if (gameState.mode !== 'solo') {
+				gameState.wave = 1;
+				gameState.puzzleProgress = 0;
+				gameState.puzzleSolved = false;
+			}
 
 			// Start death replay — camera will replay last 5 seconds while overlay fades in
 			deathReplay.startReplay();
@@ -1111,9 +1212,7 @@
 {/each}
 
 <!-- Asteroids -->
-{#each asteroidIds as id (id)}
-	<Asteroid {id} />
-{/each}
+<Asteroids />
 
 <!-- NPCs -->
 {#each npcIds as id (id)}
@@ -1121,9 +1220,7 @@
 {/each}
 
 <!-- Lasers -->
-{#each laserIds as id (id)}
-	<LaserBeam {id} />
-{/each}
+<Lasers />
 
 <!-- Power-ups -->
 {#each powerUpIds as id (id)}

@@ -79,6 +79,10 @@ export interface LaserState {
   speed: number;
   life: number;
   radius: number;
+  /** Damage on hit (NPC shots; default 15). Scales with wave. */
+  damage?: number;
+  /** Turn rate (rad/s) toward the nearest player; 0/absent = straight. */
+  homing?: number;
 }
 
 export interface PuzzleNodeState {

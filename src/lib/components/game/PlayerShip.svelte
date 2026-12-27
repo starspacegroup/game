@@ -26,6 +26,8 @@
 	const AVATAR_CANVAS_SIZE = 128;
 	let avatarTexture: THREE.CanvasTexture | undefined;
 	let avatarLoaded = false;
+	/** A sprite with no picture draws as a white square, so it stays hidden. */
+	let hasAvatar = $state(false);
 	let lastAvatarUrl = '';
 
 	function loadAvatar(url: string): void {
@@ -62,6 +64,7 @@
 			}
 			avatarTexture.needsUpdate = true;
 			avatarLoaded = true;
+			hasAvatar = true;
 
 			if (avatarSprite) {
 				(avatarSprite.material as THREE.SpriteMaterial).map = avatarTexture;
@@ -401,7 +404,8 @@
 		const shieldChanged = gameState.hasShield || gameState.shieldHitFlash > 0;
 		const needsRedraw = username !== lastUsername || buffKey !== lastBuffKey || healthAnimating || flashing || shieldChanged || (lastFrameDrawn > 0 && now - lastFrameDrawn > 500);
 
-		if (needsRedraw || buffKey !== lastBuffKey || username !== lastUsername || Math.abs(targetPct - currentPct) > 0.005) {
+		// Each redraw uploads a texture, so animations run at 15 a second.
+		if ((now - lastFrameDrawn > 66) && (needsRedraw || buffKey !== lastBuffKey || username !== lastUsername || Math.abs(targetPct - currentPct) > 0.005)) {
 			lastUsername = username;
 			lastBuffKey = buffKey;
 			lastFrameDrawn = now;
@@ -415,8 +419,11 @@
 			labelSprite.scale.set(4, spriteH, 1);
 
 			if (labelTexture) {
-				(labelSprite.material as THREE.SpriteMaterial).map = labelTexture;
-				(labelSprite.material as THREE.SpriteMaterial).needsUpdate = true;
+				const material = labelSprite.material as THREE.SpriteMaterial;
+				if (material.map !== labelTexture) {
+					material.map = labelTexture;
+					material.needsUpdate = true;
+				}
 			}
 		}
 	});
@@ -453,6 +460,7 @@
 		position.z={0.15}
 		scale={[AVATAR_SIZE, AVATAR_SIZE, 1]}
 		bind:ref={avatarSprite}
+		visible={hasAvatar}
 	>
 		<T.SpriteMaterial transparent depthTest={true} depthWrite={false} opacity={0.9} />
 	</T.Sprite>

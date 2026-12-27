@@ -53,6 +53,8 @@ export interface NpcData {
 	orbitDistance: number;
 	hintTimer: number;
 	hintData: string | null;
+	/** Seconds until this hostile's next blink-jump (solo, wave 5+). */
+	blinkTimer?: number;
 	/** MP interpolation target — set by network, consumed by game loop */
 	_serverTarget?: THREE.Vector3;
 }
@@ -65,6 +67,10 @@ export interface LaserData {
 	life: number;
 	owner: string;
 	radius: number;
+	/** Damage on hit; enemy default 15. */
+	damage?: number;
+	/** Turn rate (rad/s) toward the player; enemy shots only. */
+	homing?: number;
 }
 
 export interface PuzzleNodeData {

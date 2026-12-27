@@ -110,10 +110,23 @@
 		</div>
 	{/if}
 
+	<!-- Pointer to the nearest unaligned node. Screen angle is CCW from the
+	     right; CSS rotate is clockwise, hence the minus sign. -->
+	{#if gameState.nodeGuide && gameState.isAlive}
+		<div class="node-guide" style="--a: {-gameState.nodeGuide.angle}rad">
+			<div class="node-guide-arm">
+				<span class="node-guide-arrow">➤</span>
+			</div>
+			<span class="node-guide-dist" style="--x: {Math.cos(gameState.nodeGuide.angle) * 120}px; --y: {-Math.sin(gameState.nodeGuide.angle) * 120}px">
+				NODE {Math.round(gameState.nodeGuide.dist)}
+			</span>
+		</div>
+	{/if}
+
 	<!-- Controls hint -->
 	{#if !gameState.isMobile}
 		<div class="controls-hint">
-			WASD move &bull; Mouse aim &bull; Click shoot
+			WASD move &bull; Mouse aim &bull; Click shoot &bull; M sound {gameState.muted ? 'off' : 'on'}
 		</div>
 	{/if}
 
@@ -428,7 +441,6 @@
 		background: rgba(0, 16, 32, 0.82);
 		border: 1px solid rgba(0, 255, 204, 0.45);
 		border-radius: 6px;
-		backdrop-filter: blur(4px);
 		font-family: var(--hud-font, monospace);
 		white-space: nowrap;
 		pointer-events: none;
@@ -499,7 +511,6 @@
 		align-items: center;
 		gap: 6px;
 		animation: hint-slide-in 0.25s ease-out;
-		backdrop-filter: blur(4px);
 		white-space: nowrap;
 		overflow: hidden;
 		pointer-events: none;
@@ -557,4 +568,42 @@
 		}
 	}
 
+
+	.node-guide {
+		position: fixed;
+		left: 50%;
+		top: 50%;
+		width: 0;
+		height: 0;
+		pointer-events: none;
+	}
+	.node-guide-arm {
+		position: absolute;
+		left: 0;
+		top: 0;
+		transform: rotate(var(--a)) translateX(150px);
+	}
+	.node-guide-arrow {
+		display: block;
+		transform: translate(-50%, -50%);
+		color: #66e0ff;
+		font-size: 22px;
+		text-shadow: 0 0 8px #66e0ff;
+		animation: node-guide-pulse 1.2s ease-in-out infinite;
+	}
+	.node-guide-dist {
+		position: absolute;
+		left: 0;
+		top: 0;
+		transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50%));
+		color: #9feaff;
+		font: 600 10px/1 monospace;
+		letter-spacing: 0.1em;
+		opacity: 0.8;
+		white-space: nowrap;
+	}
+	@keyframes node-guide-pulse {
+		0%, 100% { opacity: 0.55; }
+		50% { opacity: 1; }
+	}
 </style>

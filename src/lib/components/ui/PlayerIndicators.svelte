@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { world, sphereDistance, sphereDirection, getPlayerFrame } from '$lib/game/world';
 
 	interface IndicatorData {
@@ -96,8 +97,14 @@
 	// Update indicators periodically
 	let animationFrame: number;
 	$effect(() => {
+		let updatedAt = 0;
 		function loop(): void {
-			updateIndicators();
+			const now = performance.now();
+			// Fifteen times a second, and not at all while playing alone.
+			if (now - updatedAt > 66 && (world.otherPlayers.length > 0 || untrack(() => indicators.length) > 0)) {
+				updatedAt = now;
+				untrack(updateIndicators);
+			}
 			animationFrame = requestAnimationFrame(loop);
 		}
 		loop();

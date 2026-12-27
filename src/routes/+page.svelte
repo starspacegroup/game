@@ -1,19 +1,20 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { gameState } from '$lib/stores/gameState.svelte';
 	import { authState } from '$lib/stores/authState.svelte';
 	import { setupKeyboardControls, setupMouseControls } from '$lib/stores/inputState.svelte';
-	import { disconnect } from '$lib/stores/socketClient';
-	import GameScene from '$lib/components/game/GameScene.svelte';
-	import HUD from '$lib/components/ui/HUD.svelte';
-	import VirtualJoystick from '$lib/components/ui/VirtualJoystick.svelte';
 	import WelcomeScreen from '$lib/components/ui/WelcomeScreen.svelte';
-	import ChatBox from '$lib/components/ui/ChatBox.svelte';
-	import PlayerIndicators from '$lib/components/ui/PlayerIndicators.svelte';
-	import SphereMap from '$lib/components/ui/SphereMap.svelte';
-	import PowerUpNotification from '$lib/components/ui/PowerUpNotification.svelte';
-	import DeathScreen from '$lib/components/ui/DeathScreen.svelte';
-	import SolveReveal from '$lib/components/ui/SolveReveal.svelte';
+	import { loadGameView, loadSession } from '$lib/game/lazy';
+	import type { Component } from 'svelte';
+
+	// The game view (Three.js, HUD) is fetched when a run starts, not with the menu.
+	let InGame = $state<Component | null>(null);
+	const inRun = $derived(gameState.phase === 'playing');
+	$effect(() => {
+		if (inRun && !InGame) {
+			loadGameView().then((m) => (InGame = m.default));
+		}
+	});
 
 	let gameContainer: HTMLDivElement | undefined = $state();
 	let cleanupKeyboard: (() => void) | undefined;
@@ -123,47 +124,68 @@
 		}
 		window.addEventListener('resize', onResize);
 
-		return () => {
-			window.removeEventListener('resize', onResize);
+		// Fetch the game in the background once the menu is up, so that starting
+		// a run does not wait on the network. Skipped when the browser asks to
+		// save data.
+		let idle: ReturnType<typeof setTimeout> | undefined;
+		const preload = () => {
+			const conn = (navigator as { connection?: { saveData?: boolean } }).connection;
+			if (conn?.saveData) return;
+			idle = setTimeout(() => {
+				loadSession();
+				loadGameView();
+			}, 2500);
 		};
-	});
+		if (document.readyState === 'complete') preload();
+		else window.addEventListener('load', preload, { once: true });
 
-	onDestroy(() => {
-		window.removeEventListener('beforeunload', onBeforeUnload);
-		window.removeEventListener('pagehide', onPageHide);
-		document.removeEventListener('visibilitychange', onVisibilityChange);
-		handleSessionEnd();
-		cleanupKeyboard?.();
-		cleanupMouse?.();
-		disconnect();
+		return () => {
+			clearTimeout(idle);
+			window.removeEventListener('load', preload);
+			window.removeEventListener('resize', onResize);
+			window.removeEventListener('beforeunload', onBeforeUnload);
+			window.removeEventListener('pagehide', onPageHide);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+			handleSessionEnd();
+			cleanupKeyboard?.();
+			cleanupMouse?.();
+			loadSession().then((session) => session.disconnect());
+		};
 	});
 </script>
 
 <div id="game-root" bind:this={gameContainer}>
-	<!-- 3D Game Scene (always rendered, behind UI) -->
-	<GameScene />
-
-	<!-- UI Overlays -->
-	{#if gameState.phase === 'playing'}
-		<HUD />
-		<SphereMap />
-		<PlayerIndicators />
-		<PowerUpNotification />
-		{#if gameState.isMobile}
-			<VirtualJoystick />
-		{/if}
-		<ChatBox />
-		{#if gameState.solveSequenceActive}
-			<SolveReveal
-				fragment={gameState.lastUnlockedFragment}
-				onComplete={() => { gameState.solveSequenceActive = false; }}
-			/>
+	{#if inRun}
+		{#if InGame}
+			<InGame />
+		{:else}
+			<p class="loading" role="status">Loading…</p>
 		{/if}
 	{/if}
-
-	<!-- Multiplayer death screen (shown over game while still connected) -->
-	<DeathScreen />
 
 	<!-- Welcome / Game Over screen -->
 	<WelcomeScreen />
 </div>
+
+<style>
+	/* A still star field behind the menu, in place of the 3D scene. */
+	#game-root {
+		background-image:
+			radial-gradient(1px 1px at 20% 30%, #fff 50%, transparent 51%),
+			radial-gradient(1px 1px at 70% 15%, #9bf 50%, transparent 51%),
+			radial-gradient(1.5px 1.5px at 45% 65%, #fff 50%, transparent 51%),
+			radial-gradient(1px 1px at 85% 75%, #fc9 50%, transparent 51%),
+			radial-gradient(1px 1px at 10% 85%, #9bf 50%, transparent 51%);
+		background-size: 190px 230px, 260px 180px, 310px 290px, 230px 340px, 170px 210px;
+	}
+
+	.loading {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--color-text-dim);
+		font-family: var(--hud-font);
+	}
+</style>

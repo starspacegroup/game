@@ -1,3 +1,20 @@
+<script module lang="ts">
+	import * as SHARED from 'three';
+
+	// One copy of each shape and label for every pickup.
+	const shapes = {
+		health: new SHARED.OctahedronGeometry(0.6, 0),
+		speed: new SHARED.ConeGeometry(0.5, 1.0, 4),
+		multishot: new SHARED.IcosahedronGeometry(0.55, 0),
+		shield: new SHARED.DodecahedronGeometry(0.55, 0)
+	};
+	const haloGeometry = new SHARED.SphereGeometry(0.95, 8, 8);
+	const ringGeometry = new SHARED.TorusGeometry(1.2, 0.04, 8, 24);
+	const tiltedGeometry = new SHARED.TorusGeometry(1.1, 0.03, 8, 24);
+	const groundGeometry = new SHARED.RingGeometry(1.0, 2.2, 24);
+	const labels = new Map<string, SHARED.CanvasTexture>();
+</script>
+
 <script lang="ts">
 	import { T, useTask } from '@threlte/core';
 	import * as THREE from 'three';
@@ -62,15 +79,10 @@
 		return texture;
 	}
 
-	const labelTexture = createLabelTexture(config.icon, config.label, config.color);
+	const labelTexture =
+		labels.get(config.label) ?? createLabelTexture(config.icon, config.label, config.color);
+	labels.set(config.label, labelTexture);
 
-	// Different inner geometry per type
-	const geometryMap: Record<string, { type: string; args: number[] }> = {
-		health:    { type: 'octahedron', args: [0.6, 0] },
-		speed:     { type: 'cone',       args: [0.5, 1.0, 4] },
-		multishot: { type: 'icosahedron',args: [0.55, 0] },
-		shield:    { type: 'dodecahedron', args: [0.55, 0] }
-	};
 	const geoType = data?.type ?? 'health';
 
 	let pulsePhase = 0;
@@ -101,15 +113,7 @@
 <T.Group bind:ref={group}>
 	<!-- Inner shape (type-specific geometry) -->
 	<T.Mesh>
-		{#if geoType === 'health'}
-			<T.OctahedronGeometry args={[0.6, 0]} />
-		{:else if geoType === 'speed'}
-			<T.ConeGeometry args={[0.5, 1.0, 4]} />
-		{:else if geoType === 'multishot'}
-			<T.IcosahedronGeometry args={[0.55, 0]} />
-		{:else}
-			<T.DodecahedronGeometry args={[0.55, 0]} />
-		{/if}
+		<T is={shapes[geoType]} dispose={false} />
 		<T.MeshBasicMaterial
 			color={config.color}
 			transparent
@@ -119,7 +123,7 @@
 
 	<!-- Outer ethereal halo -->
 	<T.Mesh>
-		<T.SphereGeometry args={[0.95, 8, 8]} />
+		<T is={haloGeometry} dispose={false} />
 		<T.MeshBasicMaterial
 			color={config.color}
 			transparent
@@ -129,7 +133,7 @@
 
 	<!-- Rotating ring indicator -->
 	<T.Mesh rotation.x={Math.PI / 2}>
-		<T.TorusGeometry args={[1.2, 0.04, 8, 24]} />
+		<T is={ringGeometry} dispose={false} />
 		<T.MeshBasicMaterial
 			color={config.color}
 			transparent
@@ -139,7 +143,7 @@
 
 	<!-- Second ring, tilted -->
 	<T.Mesh rotation.x={Math.PI / 3} rotation.y={Math.PI / 4}>
-		<T.TorusGeometry args={[1.1, 0.03, 8, 24]} />
+		<T is={tiltedGeometry} dispose={false} />
 		<T.MeshBasicMaterial
 			color={config.glow}
 			transparent
@@ -159,7 +163,7 @@
 
 	<!-- Ground glow circle -->
 	<T.Mesh rotation.x={-Math.PI / 2} position.z={-0.8}>
-		<T.RingGeometry args={[1.0, 2.2, 24]} />
+		<T is={groundGeometry} dispose={false} />
 		<T.MeshBasicMaterial
 			color={config.color}
 			transparent
