@@ -1,5 +1,7 @@
 import type { RequestHandler } from './$types';
 import { isSuperAdmin } from '$lib/server/admin';
+import { withTicket } from '$lib/server/forward';
+import { sessionSecret } from '$lib/server/secret';
 
 export const GET: RequestHandler = async ({ request, platform, locals }) => {
   // Verify WebSocket upgrade
@@ -8,7 +10,7 @@ export const GET: RequestHandler = async ({ request, platform, locals }) => {
   }
 
   // Auth: must be a superadmin
-  if (!isSuperAdmin(locals)) {
+  if (!locals.user || !isSuperAdmin(locals)) {
     return new Response('Unauthorized', { status: 403 });
   }
 
@@ -16,12 +18,10 @@ export const GET: RequestHandler = async ({ request, platform, locals }) => {
     return new Response('Lobby not available', { status: 503 });
   }
 
-  // Forward to GameLobby DO with admin indicator in URL
+  // The lobby shows the admin view only for a signed admin ticket.
   const id = platform.env.GAME_LOBBY.idFromName('global');
   const lobby = platform.env.GAME_LOBBY.get(id);
+  const { id: userId, username } = locals.user;
 
-  const url = new URL(request.url);
-  url.searchParams.set('admin', '1');
-
-  return lobby.fetch(new Request(url.toString(), request));
+  return lobby.fetch(await withTicket(request, { id: userId, username, admin: true }, sessionSecret(platform)));
 };

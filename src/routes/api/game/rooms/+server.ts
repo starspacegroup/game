@@ -1,6 +1,8 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { isSuperAdmin, isSuperAdminId } from '$lib/server/admin';
+import { isSuperAdmin } from '$lib/server/admin';
+import { canManageRoom, internalRequest } from '$lib/server/access';
+import { sessionSecret } from '$lib/server/secret';
 
 interface RoomInfo {
   id: string;
@@ -98,7 +100,10 @@ export const GET: RequestHandler = async ({ platform }) => {
 };
 
 // POST: Create a new game room
-export const POST: RequestHandler = async ({ platform, request }) => {
+export const POST: RequestHandler = async ({ platform, request, locals }) => {
+  if (!locals.user) {
+    return json({ error: 'Sign in to create a room' }, { status: 401 });
+  }
   if (!platform?.env?.GAME_DATA || !platform?.env?.GAME_ROOM) {
     return json({
       error: 'Server not configured for multiplayer'
@@ -106,7 +111,7 @@ export const POST: RequestHandler = async ({ platform, request }) => {
   }
 
   try {
-    const body = await request.json() as { name?: string; createdBy?: string; createdById?: string; isPrivate?: boolean; };
+    const body = await request.json() as { name?: string; isPrivate?: boolean; };
 
     // Generate a unique room ID
     const roomId = `game_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -118,8 +123,8 @@ export const POST: RequestHandler = async ({ platform, request }) => {
       name: roomName,
       playerCount: 0,
       createdAt: Date.now(),
-      createdBy: body.createdBy || 'Anonymous',
-      createdById: body.createdById || '',
+      createdBy: locals.user.username,
+      createdById: locals.user.id,
       isPrivate,
       phase: 'lobby'
     };
@@ -131,15 +136,11 @@ export const POST: RequestHandler = async ({ platform, request }) => {
     try {
       const id = platform.env.GAME_ROOM.idFromName(roomId);
       const room = platform.env.GAME_ROOM.get(id);
-      await room.fetch(new Request('https://internal/configure', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          hostId: body.createdById || '',
+      await room.fetch(await internalRequest('/configure', sessionSecret(platform), {
+          hostId: locals.user.id,
           isPrivate,
           roomCode: roomId
-        })
-      }));
+        }));
     } catch {
       // Configuration is best-effort
     }
@@ -163,24 +164,20 @@ export const DELETE: RequestHandler = async ({ platform, request, locals }) => {
   }
 
   try {
-    const body = await request.json() as { roomId?: string; userId?: string; };
-    const { roomId, userId } = body;
+    const body = await request.json() as { roomId?: string; };
+    const { roomId } = body;
 
-    if (!roomId || !userId) {
-      return json({ error: 'Missing roomId or userId' }, { status: 400 });
+    if (!roomId) {
+      return json({ error: 'Missing roomId' }, { status: 400 });
     }
 
-    // Allow super admins OR the room creator to delete. The session check comes
-    // first (it also covers dev virtual admins); the body-userId check is the
-    // long-standing client-supplied path.
-    const admin = isSuperAdmin(locals) || isSuperAdminId(userId);
-    let isCreator = false;
-    if (!admin) {
-      // Check if the user created this room
-      const roomData = await platform.env.GAME_DATA.get(`room:${roomId}`, 'json') as RoomInfo | null;
-      isCreator = !!roomData && roomData.createdById === userId;
-    }
-    if (!admin && !isCreator) {
+    // Authorization is derived exclusively from the authenticated session.
+    // A client-supplied user ID is not proof of identity.
+    const admin = isSuperAdmin(locals);
+    const roomData = admin
+      ? null
+      : await platform.env.GAME_DATA.get(`room:${roomId}`, 'json') as RoomInfo | null;
+    if (!canManageRoom(locals.user?.id, roomData?.createdById, admin)) {
       return json({ error: 'Unauthorized — only the room creator or an admin can delete this room' }, { status: 403 });
     }
 
@@ -189,7 +186,7 @@ export const DELETE: RequestHandler = async ({ platform, request, locals }) => {
     try {
       const id = platform.env.GAME_ROOM.idFromName(roomId);
       const room = platform.env.GAME_ROOM.get(id);
-      await room.fetch(new Request('https://internal/terminate', { method: 'POST' }));
+      await room.fetch(await internalRequest('/terminate', sessionSecret(platform)));
     } catch {
       // Room might already be inactive — continue with cleanup
     }
@@ -218,7 +215,7 @@ async function terminateRoomDO(platform: App.Platform, roomId: string): Promise<
   try {
     const id = platform.env.GAME_ROOM.idFromName(roomId);
     const room = platform.env.GAME_ROOM.get(id);
-    await room.fetch(new Request('https://internal/terminate', { method: 'POST' }));
+    await room.fetch(await internalRequest('/terminate', sessionSecret(platform)));
   } catch {
     // Already inactive or unreachable — the idle alarm is the backstop.
   }
@@ -231,11 +228,7 @@ function notifyLobbyUpsert(platform: App.Platform, room: RoomInfo): void {
   try {
     const id = platform.env.GAME_LOBBY.idFromName('global');
     const lobby = platform.env.GAME_LOBBY.get(id);
-    lobby.fetch(new Request('https://internal/room-update', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'upsert', room })
-    })).catch(() => { /* best-effort */ });
+    internalRequest('/room-update', sessionSecret(platform), { action: 'upsert', room }).then((r) => lobby.fetch(r)).catch(() => { /* best-effort */ });
   } catch { /* lobby unavailable */ }
 }
 
@@ -244,11 +237,7 @@ function notifyLobbyDelete(platform: App.Platform, roomId: string): void {
   try {
     const id = platform.env.GAME_LOBBY.idFromName('global');
     const lobby = platform.env.GAME_LOBBY.get(id);
-    lobby.fetch(new Request('https://internal/room-update', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', roomId })
-    })).catch(() => { /* best-effort */ });
+    internalRequest('/room-update', sessionSecret(platform), { action: 'delete', roomId }).then((r) => lobby.fetch(r)).catch(() => { /* best-effort */ });
   } catch { /* lobby unavailable */ }
 }
 
@@ -258,10 +247,6 @@ async function notifyLobbyDeleteAsync(platform: App.Platform, roomId: string): P
   try {
     const id = platform.env.GAME_LOBBY.idFromName('global');
     const lobby = platform.env.GAME_LOBBY.get(id);
-    await lobby.fetch(new Request('https://internal/room-update', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', roomId })
-    }));
+    await lobby.fetch(await internalRequest('/room-update', sessionSecret(platform), { action: 'delete', roomId }));
   } catch { /* lobby unavailable */ }
 }

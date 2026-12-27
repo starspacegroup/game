@@ -29,6 +29,16 @@ npm install
 npm run dev
 ```
 
+## Sign-in and identity
+
+- `SESSION_SECRET` must be set, with the same value, on the Pages project and on
+  `game-worker`. Without it nobody is signed in. Local dev uses a fixed dev value.
+- Sessions, socket tickets and calls to the Durable Objects are HMAC-signed
+  (`src/lib/server/signed.ts`). The objects trust no identity or internal call
+  without a signature, because older Pages builds share them.
+- The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
+  `npm run build:dafny`.
+
 ## Deployment to Cloudflare Pages
 
 1. Create a new GitHub repository and push this code
@@ -38,7 +48,7 @@ npm run dev
 5. Configure build settings:
    - **Build command:** `npm run build`
    - **Build output directory:** `.svelte-kit/cloudflare`
-   - **Node.js version:** 18+ (set in Environment Variables: `NODE_VERSION` = `18`)
+   - **Node.js version:** 22+ (set in Environment Variables: `NODE_VERSION` = `22`)
 6. Click "Save and Deploy"
 
 ## Multiplayer Server
@@ -51,3 +61,9 @@ Multiplayer runs on Cloudflare Workers with Durable Objects for room-based WebSo
 - Chat messages
 
 The game gracefully falls back to solo mode when no server is available.
+
+## Related repositories
+
+Internal planning, design and docs live in a separate private repository,
+`starspacegroup/game-umbrella`, which has this repository checked out at `game/`. Nothing in
+it is needed to build or run this one.

@@ -37,29 +37,14 @@
 	let deletingRoomId = $state<string | null>(null);
 
 	onMount(async () => {
-		// Check for auth callback data in URL (fresh login)
-		const params = new URLSearchParams(window.location.search);
-		const authData = params.get('auth');
-		if (authData) {
-			try {
-				const user = JSON.parse(decodeURIComponent(authData));
-				authState.setUser(user);
-				authState.setSuperAdmin(!!$page.data.isSuperAdmin);
-				window.history.replaceState({}, '', '/');
-			} catch {
-				console.error('Failed to parse auth data');
-			}
-		}
-
 		// If not logged in yet, try server session (from layout data)
-		if (!authState.isLoggedIn) {
+		{
 			const serverUser = $page.data.user;
 			if (serverUser) {
 				authState.setUser({
 					id: serverUser.id,
 					username: serverUser.username,
-					avatar: serverUser.avatar,
-					accessToken: '' // token stays server-side in cookie
+					avatar: serverUser.avatar
 				});
 				authState.setSuperAdmin(!!$page.data.isSuperAdmin);
 			}
@@ -95,8 +80,7 @@
 					authState.setUser({
 						id: data.user.id,
 						username: data.user.username,
-						avatar: data.user.avatar,
-						accessToken: ''
+						avatar: data.user.avatar
 					});
 				}
 			} catch {
@@ -116,6 +100,7 @@
 			.catch(() => {/* best-effort */});
 
 		// Check for invite link (?join=ROOM_ID)
+		const params = new URLSearchParams(window.location.search);
 		const joinRoom = params.get('join');
 		if (joinRoom && authState.isLoggedIn) {
 			// Clean URL
@@ -166,11 +151,14 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					name: `${authState.username}'s Game`,
-					createdBy: authState.username || 'Anonymous',
-					createdById: authState.userId || '',
 					isPrivate: true
 				})
 			});
+			if (response.status === 401) {
+				// The sign-in is no longer valid: show the login button again.
+				authState.logout();
+				return;
+			}
 			const data = await response.json() as { success?: boolean; room?: LobbyRoomInfo };
 			if (data.success && data.room) {
 				// Enter lobby phase — connect via WebSocket but don't start game yet
@@ -301,7 +289,7 @@
 				user: { id: string; username: string; avatar: string | null };
 				superAdmin: boolean;
 			};
-			authState.setUser({ ...data.user, accessToken: '' });
+			authState.setUser(data.user);
 			authState.setSuperAdmin(data.superAdmin);
 		} catch {
 			devLoginError = 'Dev login request failed';

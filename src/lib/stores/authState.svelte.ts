@@ -4,19 +4,19 @@ class AuthStore {
   userId = $state<string | null>(null);
   username = $state<string | null>(null);
   avatar = $state<string | null>(null);
-  accessToken = $state<string | null>(null);
   isSuperAdmin = $state(false);
 
-  setUser(user: { id: string; username: string; avatar: string | null; accessToken: string; }): void {
+  setUser(user: { id: string; username: string; avatar: string | null; }): void {
     this.isLoggedIn = true;
     this.userId = user.id;
     this.username = user.username;
     this.avatar = user.avatar;
-    this.accessToken = user.accessToken;
 
     // Persist to localStorage
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('discord_auth', JSON.stringify(user));
+      // Only these three fields: older builds also stored a Discord token here.
+      const { id, username, avatar } = user;
+      localStorage.setItem('discord_auth', JSON.stringify({ id, username, avatar }));
     }
   }
 
@@ -25,7 +25,6 @@ class AuthStore {
     this.userId = null;
     this.username = null;
     this.avatar = null;
-    this.accessToken = null;
     this.isSuperAdmin = false;
 
     if (typeof localStorage !== 'undefined') {
@@ -44,8 +43,7 @@ class AuthStore {
         this.userId = user.id;
         this.username = user.username;
         this.avatar = user.avatar;
-        this.accessToken = user.accessToken;
-      } catch {
+          } catch {
         localStorage.removeItem('discord_auth');
       }
     }

@@ -2,6 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Where this sits
+
+This repo is normally checked out at `game/` inside the private umbrella repo
+`starspacegroup/game-umbrella` (planning, design, docs). Workspace-only planning stays there;
+never copy it into this repo.
+
 ## Commands
 
 ```bash
@@ -146,6 +152,16 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 **Sound** is synthesised in `audio/sfx.ts` (WebAudio, no asset files): SFX plus a drone that gains layers each wave. M toggles mute (`starspace_muted`). Headless runs: launch Chrome with `--mute-audio`.
 
 **Alignment and conversion are server-authoritative** (`shared/protocol.ts` holds the shared `NODE_ALIGN_RATE`/`NODE_CONNECT_DIST`). Clients predict locally and are corrected by the next state broadcast; they send nothing back. The `interact` message is a deliberate no-op — see the handler in `GameRoom.ts` before re-enabling it.
+
+## Sign-in and identity
+
+- `SESSION_SECRET` must be set, with the same value, on the Pages project and on
+  `game-worker`. Without it nobody is signed in. Local dev uses a fixed dev value.
+- Sessions, socket tickets and calls to the Durable Objects are HMAC-signed
+  (`src/lib/server/signed.ts`). The objects trust no identity or internal call
+  without a signature, because older Pages builds share them.
+- The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
+  `npm run build:dafny`.
 
 ## Platform Notes
 

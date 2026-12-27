@@ -2,8 +2,7 @@ name = "game-worker"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
-# Only reached via the Pages DO binding (script_name) and local wrangler dev;
-# no public workers.dev URL.
+# Reached only through the Pages binding; no public workers.dev URL.
 workers_dev = false
 
 [dev]
