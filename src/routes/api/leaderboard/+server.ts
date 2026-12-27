@@ -11,6 +11,8 @@ export interface LeaderboardEntry {
 
 const LEADERBOARD_KEY = 'leaderboard:solo:top';
 const MAX_ENTRIES = 100;
+/** The browser makes these with crypto.randomUUID(); nothing longer is stored. */
+const GUEST_ID = /^[0-9a-zA-Z-]{1,64}$/;
 
 // In-memory fallback for local dev when KV is not available
 let devLeaderboard: LeaderboardEntry[] = [];
@@ -73,7 +75,7 @@ function upsertEntry(entries: LeaderboardEntry[], userId: string, username: stri
 
 /** POST /api/leaderboard — submit a solo high score (auth optional; guests use provided ID) */
 export const POST: RequestHandler = async ({ request, platform, locals }) => {
-  let body: { score?: number; wave?: number; guestId?: string; guestName?: string; };
+  let body: { score?: number; wave?: number; guestId?: string; };
   try {
     body = await request.json();
   } catch {
@@ -93,11 +95,10 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
   if (locals.user) {
     userId = locals.user.id;
     username = locals.user.username;
-  } else if (body.guestId && typeof body.guestId === 'string') {
+  } else if (typeof body.guestId === 'string' && GUEST_ID.test(body.guestId)) {
     userId = `guest_${body.guestId}`;
-    username = body.guestName && typeof body.guestName === 'string'
-      ? body.guestName.slice(0, 20)
-      : 'Guest';
+    // Guests are all "Guest": a name of their choosing could pose as a player.
+    username = 'Guest';
   } else {
     return json({ success: false, error: 'Authentication or guest ID required' }, { status: 401 });
   }
