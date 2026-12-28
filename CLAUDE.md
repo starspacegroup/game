@@ -149,7 +149,7 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 
 **Enemy escalation** lives in one table, `game/threat.ts` (`threatForWave`), read by both solo (`GameWorld.svelte`) and the server (`GameRoom.ts`): hull, speed, fire rate, spread volleys (wave 3), homing shots (4), gravity wells and blink-jumps (5, solo only), full strength (6). Player lasers deal `PLAYER_LASER_DAMAGE` (30); conversion starts when a hull reaches zero. Wave 1 equals the original enemy — `npm test` checks that and that no wave is easier than the one before.
 
-**Sound**: SFX are synthesised in `audio/sfx.ts` (WebAudio). Music is six layers of one 16 s loop in `audio/stems/`, rendered through Arizona Iced by `scripts/music/render.py` and faded by the pure rules in `audio/mix.ts`. M toggles mute (`starspace_muted`). Headless runs: launch Chrome with `--mute-audio`.
+**Sound**: SFX are synthesised in `audio/sfx.ts` (WebAudio). Music is six layers of one 32 s loop in `audio/stems/`: Arizona Iced synths with VSCO 2 orchestra recordings (CC0), rendered by `scripts/music/render.py` (`uv run`) and faded by the pure rules in `audio/mix.ts`. M toggles mute (`starspace_muted`). Headless runs: launch Chrome with `--mute-audio`.
 
 **Home clip**: `static/gameplay.*.webp` is a 23 s recording of the real game, made by `scripts/clip` (see its README). Names carry a content hash, because browsers kept showing an old file. `src/lib/clip.json` and `audio/clip-sound.json` are generated with it; `audio/preview.ts` plays the sound. The page never shows it larger than the 1280 by 800 it was filmed at, which would blur it; frames under 960 pixels and phones get `gameplay-small`. The still shows until the page has loaded, and stays for reduced motion and data saving.
 

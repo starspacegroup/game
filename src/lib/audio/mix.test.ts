@@ -50,6 +50,6 @@ describe('soundtrack mix', () => {
 				expect(chordAt(t).map((n) => midiHz(n + 12))).toContain(shotHz(t, shot));
 			})
 		);
-		expect([0, 4, 8, 12].map((t) => chordAt(t + LOOP_SECONDS)[0])).toEqual([57, 53, 48, 55]);
+		expect([0, 4, 8, 12, 16, 20, 24, 28].map((t) => chordAt(t + LOOP_SECONDS)[0])).toEqual([57, 53, 52, 55, 50, 52, 53, 52]);
 	});
 });
