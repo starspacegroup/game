@@ -1,5 +1,6 @@
 import { gameState } from './gameState.svelte';
 import { authState } from './authState.svelte';
+import { claimFragment } from '$lib/game/fragmentAward';
 import { deathReplay } from './deathReplay.svelte';
 import { world, projectToSphere, sphereDistance } from '$lib/game/world';
 import * as THREE from 'three';
@@ -747,13 +748,12 @@ function applyStateUpdate(data: StateMessage): void {
   gameState.puzzleProgress = toProgressFraction(data.puzzleProgress);
   gameState.wave = data.wave;
 
-  // Detect puzzle solve transition (false → true) to trigger fragment unlock
+  // The room says the game is finished: each player earns one piece.
   if (data.puzzleSolved && !gameState.puzzleSolved) {
     gameState.puzzleSolved = true;
     gameState.solveSequenceActive = true;
     gameState.solveSequenceProgress = 0;
-    // Trigger fragment unlock (multiplayer mode)
-    triggerMultiplayerFragmentUnlock();
+    claimFragment();
   } else {
     gameState.puzzleSolved = data.puzzleSolved;
   }
@@ -1036,36 +1036,4 @@ export function getRoomCode(): string | null {
 export function sendPosition(): void {
   // No longer needed - inputs are sent automatically
   // Position is computed server-side
-}
-
-/** Trigger fragment unlock when puzzle is solved in multiplayer */
-async function triggerMultiplayerFragmentUnlock(): Promise<void> {
-  if (!authState.isLoggedIn) {
-    gameState.lastUnlockedFragment = null;
-    return;
-  }
-  try {
-    const res = await fetch('/api/secrets/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mode: 'multi',
-        sessionId: gameState.gameSessionId,
-        solveTimestamp: Date.now(),
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json() as {
-        success: boolean;
-        fragment: import('$lib/game/fragments').FragmentData | null;
-        fragmentCount: number;
-      };
-      if (data.success) {
-        gameState.lastUnlockedFragment = data.fragment;
-        gameState.fragmentCount = data.fragmentCount;
-      }
-    }
-  } catch {
-    gameState.lastUnlockedFragment = null;
-  }
 }

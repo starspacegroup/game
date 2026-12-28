@@ -76,7 +76,6 @@ export function apply(m, me) {
 	world.player.damageCooldownUntil = 0;
 	gameState.score = p.score;
 	gameState.wave = m.wave;
-	gameState.fragmentUnlockedForWave = m.wave; // no fragment card over the clip
 	gameState.puzzleSolved = false;
 	gameState.activeBuffs = [];
 	gameState.shieldHealth = 0;

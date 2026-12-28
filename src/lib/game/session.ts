@@ -24,10 +24,8 @@ export function resetRun(): void {
 
 /** Fill the world for a solo run. In multiplayer the server sends the world. */
 export function prepareSoloWorld(): void {
-	// Resume from the solo checkpoint. Earlier waves' fragments were
-	// already granted when they were cleared.
+	// Resume from the solo checkpoint.
 	gameState.wave = loadSoloWave();
-	gameState.fragmentUnlockedForWave = gameState.wave - 1;
 	// Spawn enough entities to feel populated across the sphere
 	world.asteroids = generateAsteroids(400);
 	const { minHostile } = threatForWave(gameState.wave);

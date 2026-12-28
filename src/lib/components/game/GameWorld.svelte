@@ -31,7 +31,7 @@
 	import { inputState } from '$lib/stores/inputState.svelte';
 	import { sendPosition, setInput, sendFire, isConnected } from '$lib/stores/socketClient';
 	import { authState } from '$lib/stores/authState.svelte';
-	import { TOTAL_FRAGMENTS, type FragmentData } from '$lib/game/fragments';
+	import { claimFragment } from '$lib/game/fragmentAward';
 
 	// Get or create a persistent guest ID for anonymous leaderboard entries
 	function getGuestId(): string {
@@ -135,54 +135,6 @@
 			} catch { /* best effort */ }
 		} catch {
 			gameState.leaderboardError = 'Could not reach server';
-		}
-	}
-
-	/** Unlock the next E8 fragment via the secrets API */
-	async function unlockFragment(): Promise<void> {
-		if (!authState.isLoggedIn) {
-			// Guest: no fragment stored, overlay will show login prompt
-			gameState.lastUnlockedFragment = null;
-			return;
-		}
-
-		try {
-			const res = await fetch('/api/secrets/unlock', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					mode: gameState.mode,
-					sessionId: gameState.gameSessionId,
-					solveTimestamp: Date.now(),
-				}),
-			});
-
-			if (res.ok) {
-				const data = await res.json() as {
-					success: boolean;
-					fragment: FragmentData | null;
-					fragmentCount: number;
-					metaSolved: boolean;
-					alreadyComplete?: boolean;
-				};
-				if (data.success) {
-					gameState.lastUnlockedFragment = data.fragment;
-					gameState.fragmentCount = data.fragmentCount;
-					// `lastUnlockedFragment` has no renderer — nothing in-game ever
-					// told the player a fragment had been recovered. Now that this
-					// fires once a wave rather than once a lattice, say so on the
-					// channel that already exists, and point at where they live.
-					if (data.fragment) {
-						gameState.addHint(
-							'system',
-							`✦ Fragment ${data.fragmentCount}/${TOTAL_FRAGMENTS} recovered — view at /secrets`
-						);
-					}
-				}
-			}
-		} catch {
-			// Non-critical — game continues even if fragment API fails
-			gameState.lastUnlockedFragment = null;
 		}
 	}
 
@@ -949,12 +901,11 @@
 
 	function updatePuzzle(): void {
 		// After the full-lattice reveal closes, solo rolls into a fresh lattice.
-		// Twelve fragments take two complete runs, so the game should carry on
-		// rather than leave the player on a finished wave 6.
+		// Each lattice is its own game with its own piece of the puzzle.
 		if (gameState.mode === 'solo' && gameState.puzzleSolved && !gameState.solveSequenceActive) {
 			gameState.puzzleSolved = false;
 			gameState.wave = 1;
-			gameState.fragmentUnlockedForWave = 0;
+			gameState.gameSessionId = crypto.randomUUID();
 			saveSoloWave(1);
 			resetIdCounter();
 			world.puzzleNodes = generatePuzzleNodes(1);
@@ -967,23 +918,6 @@
 
 		// Check if the current wave is solved
 		if (isWaveSolved(world.puzzleNodes, gameState.wave) && !gameState.puzzleSolved) {
-			// A fragment per wave, not per completed lattice.
-			//
-			// This used to fire only in the "all six waves done" branch below —
-			// one fragment for aligning all 240 vertices. With 12 fragments in the
-			// set, the meta-solve was gated behind twelve complete playthroughs.
-			// Six waves per run makes it two, which is a target a player can
-			// actually hold in their head.
-			//
-			// Guarded per wave because in multiplayer this check runs against
-			// locally-predicted node state: we can see the wave complete, unlock,
-			// then be corrected by a broadcast that still has a node open, and
-			// reach the same wave's completion a second time.
-			if (gameState.wave > gameState.fragmentUnlockedForWave) {
-				gameState.fragmentUnlockedForWave = gameState.wave;
-				unlockFragment();
-			}
-
 			if (gameState.wave < E8_TOTAL_WAVES) {
 				// Wave complete — advance!
 				const waveBonus = gameState.wave * 500;
@@ -1032,6 +966,7 @@
 				// Trigger solve sequence overlay
 				gameState.solveSequenceActive = true;
 				gameState.solveSequenceProgress = 0;
+				claimFragment();
 			}
 		}
 	}
