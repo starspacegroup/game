@@ -26,7 +26,8 @@ so it lives in `staging.patch` and goes into a copy of the repo.
 4. Run `node scripts/clip/record.mjs TAKE_DIR`. It needs `puppeteer-core`; if it
    is not installed here, give its path in `PUPPETEER`. Chrome is headless and
    muted. Each scene should report 20 fps or more.
-5. Run `node scripts/clip/build.mjs TAKE_DIR`. It writes the two webp files,
+5. Run `node scripts/clip/build.mjs TAKE_DIR`. It needs
+   `uv` and `ffmpeg`. It writes the two webp files,
    `src/lib/clip.json` with their names, and `src/lib/audio/clip-sound.json` with
    the sounds and the music's mood.
 

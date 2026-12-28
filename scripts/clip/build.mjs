@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 const take = resolve(process.argv[2]);
 const app = resolve(import.meta.dirname, '../..');
 export const FPS = 20;
-const WIDTH = 1120, QUALITY = process.env.QUALITY ?? '40';
+const WIDTH = 960, QUALITY = '42';
 
 const segments = readdirSync(take).sort().map((dir) => ({ dir: join(take, dir), ...JSON.parse(readFileSync(join(take, dir, 'clip.json'), 'utf8')) }));
 const work = mkdtempSync(join(tmpdir(), 'clip-'));
@@ -31,9 +31,8 @@ try {
 		}
 		at += s.seconds;
 	}
-	const input = ['-framerate', String(FPS), '-i', join(work, '%04d.jpg')];
 	const size = `scale=${WIDTH}:-2:flags=lanczos`;
-	run([...input, '-vf', size, '-c:v', 'libwebp_anim', '-quality', QUALITY, '-compression_level', '4', '-loop', '0', join(work, 'clip.webp')]);
+	execFileSync('uv', ['run', '-q', join(import.meta.dirname, 'webp.py'), work, join(work, 'clip.webp'), String(FPS), String(WIDTH), QUALITY], { stdio: 'inherit' });
 	run(['-i', join(work, '0036.jpg'), '-vf', size, '-c:v', 'libwebp', '-quality', '70', join(work, 'still.webp')]);
 
 	const files = {};
