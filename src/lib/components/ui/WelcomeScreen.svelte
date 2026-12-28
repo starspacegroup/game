@@ -473,7 +473,7 @@
 				/>
 			</picture>
 
-			<div class="side">
+			<div class="play">
 
 			{#if viewer}
 				<div class="user-info">
@@ -575,6 +575,9 @@
 
 	
 
+			</div>
+
+			<div class="about">
 			<!-- Leaderboard preview (visible to all, logged in or not) -->
 			{#if topScores.length > 0}
 				<div class="rooms-section leaderboard-preview-section">
@@ -1794,23 +1797,46 @@
 	.leaderboard-view-all:hover {
 		color: #00ff88;
 	}
+	/* The feature list reads as one left-aligned block, centred as a whole. */
+	.features {
+		width: fit-content;
+		max-width: 100%;
+		margin-inline: auto;
+		text-align: left;
+	}
+
+	.feature {
+		justify-content: flex-start;
+		align-items: baseline;
+	}
+
+	.feature-icon {
+		width: 1.2em;
+		text-align: center;
+	}
+
 	/* Wide screens: words and buttons on the left, the game on the right. */
 	@media (min-width: 1024px) {
 		.welcome-content {
 			display: grid;
 			grid-template-columns: minmax(320px, 2fr) 3fr;
-			grid-template-rows: auto 1fr;
-			grid-template-areas: 'head hero' 'side hero';
+			grid-template-rows: auto auto 1fr;
+			grid-template-areas: 'head hero' 'play hero' 'about hero';
 			column-gap: 48px;
 			max-width: 1280px;
+			padding: 0;
 		}
 
 		.masthead {
 			grid-area: head;
 		}
 
-		.side {
-			grid-area: side;
+		.play {
+			grid-area: play;
+		}
+
+		.about {
+			grid-area: about;
 		}
 
 		.hero {
@@ -1824,7 +1850,68 @@
 		}
 
 		.hero img {
-			max-height: calc(100vh - 48px);
+			max-height: none;
+		}
+
+		.play .start-btn,
+		.play .discord-btn {
+			width: 100%;
+			max-width: 360px;
+			padding-inline: 8px;
+			font-size: 0.95rem;
+			letter-spacing: 0.5px;
+			white-space: nowrap;
+		}
+	}
+
+	/* Full screens: the game in the middle, as large as the window allows. */
+	@media (min-width: 1400px) {
+		.welcome-content {
+			/* Height of the drawing when it fills the window, turned into its width. */
+			--hero-width: min(calc(100vw - 800px), calc((100dvh - 48px) * 600 / 460));
+			grid-template-columns: minmax(320px, 1fr) var(--hero-width) minmax(320px, 1fr);
+			grid-template-rows: 1fr auto auto 1fr;
+			grid-template-areas:
+				'. hero about'
+				'head hero about'
+				'play hero about'
+				'. hero about';
+			column-gap: 40px;
+			max-width: none;
+		}
+
+		.hero {
+			position: static;
+		}
+
+		.about {
+			align-self: center;
+		}
+
+		.masthead,
+		.play,
+		.about {
+			width: 100%;
+			max-width: 420px;
+			justify-self: center;
+		}
+
+		.lore {
+			font-size: 1.1rem;
+		}
+
+		.lore br {
+			display: none;
+		}
+
+		/* The name has to fit its column. */
+		.title {
+			font-size: 5.25rem;
+			letter-spacing: 4px;
+		}
+
+		.lb-row {
+			font-size: 0.85rem;
 		}
 	}
 </style>
