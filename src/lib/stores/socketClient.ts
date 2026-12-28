@@ -3,6 +3,8 @@ import { authState } from './authState.svelte';
 import { claimFragment } from '$lib/game/fragmentAward';
 import { deathReplay } from './deathReplay.svelte';
 import { world, projectToSphere, sphereDistance } from '$lib/game/world';
+import { sfx } from '$lib/audio/sfx';
+import { HEARING_RANGE, hullSound, progressSounds, type Progress } from '$lib/audio/roomSounds';
 import * as THREE from 'three';
 import type {
   ClientMessage,
@@ -21,6 +23,8 @@ let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 let playerId: string | null = null;
 let currentRoomCode: string | null = null;
 let inputSequence = 0;
+/** The room's progress when last heard of; gameState's own copy is reset by a death. */
+let heardProgress: Progress | null = null;
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = 2000;
@@ -256,6 +260,7 @@ function handleMessage(data: ServerMessage): void {
       // Received when joining - contains full world state
       currentRoomCode = data.roomCode;
       playerId = data.playerId;
+      heardProgress = null;
 
       // Apply full world state from server
       applyFullState(data.state);
@@ -296,6 +301,7 @@ function handleMessage(data: ServerMessage): void {
 
     case 'player-hit': {
       if (data.playerId === playerId) {
+        if (data.damage > 0) sfx.damage();
         gameState.health = data.health;
         world.player.health = data.health;
         // Trigger 1-second invincibility blink on client
@@ -328,6 +334,7 @@ function handleMessage(data: ServerMessage): void {
       const durationMap: Record<string, number> = { speed: 8000, multishot: 10000, shield: 12000 };
       const dur = durationMap[data.powerUpType] || 10000;
       if (data.playerId === playerId) {
+        sfx.pickup();
         // Apply buff + notification to local player
         const pType = data.powerUpType as 'health' | 'speed' | 'multishot' | 'shield';
         if (pType === 'health') {
@@ -694,6 +701,7 @@ function applyStateUpdate(data: StateMessage): void {
   // Keep locally-created lasers (client prediction), update server-known lasers
   if (data.lasers) {
     const serverLaserIds = new Set(data.lasers.map(l => l.id));
+    const crew = new Set(data.players.map(p => p.id));
 
     // Update existing server lasers with fresh data
     for (const sl of data.lasers) {
@@ -707,6 +715,7 @@ function applyStateUpdate(data: StateMessage): void {
         );
         local.life = sl.life;
       } else if (sl.ownerId !== playerId) {
+        if (!crew.has(sl.ownerId) && isHeard(sl.position)) sfx.enemyShoot();
         // New server laser from another player/NPC — add it.
         // Skip lasers from self: the client prediction laser is already in flight.
         world.lasers.push({
@@ -748,6 +757,10 @@ function applyStateUpdate(data: StateMessage): void {
   gameState.puzzleProgress = toProgressFraction(data.puzzleProgress);
   gameState.wave = data.wave;
 
+  const progress = { wave: data.wave, solved: data.puzzleSolved };
+  for (const sound of progressSounds(heardProgress, progress)) sfx[sound](data.wave);
+  heardProgress = progress;
+
   // The room says the game is finished: each player earns one piece.
   if (data.puzzleSolved && !gameState.puzzleSolved) {
     gameState.puzzleSolved = true;
@@ -757,6 +770,11 @@ function applyStateUpdate(data: StateMessage): void {
   } else {
     gameState.puzzleSolved = data.puzzleSolved;
   }
+}
+
+/** Fights close to a living player are heard. */
+function isHeard(at: { x: number; y: number; z: number }): boolean {
+  return gameState.isAlive && Math.hypot(at.x - world.player.position.x, at.y - world.player.position.y, at.z - world.player.position.z) < HEARING_RANGE;
 }
 
 function syncAsteroids(serverAsteroids: AsteroidState[]): void {
@@ -810,6 +828,8 @@ function syncNpcs(serverNpcs: NpcState[]): void {
       local._serverTarget = new THREE.Vector3(sn.position.x, sn.position.y, sn.position.z);
       local.velocity.set(sn.velocity.x, sn.velocity.y, sn.velocity.z);
       local.rotation.set(sn.rotation.x, sn.rotation.y, sn.rotation.z);
+      const sound = isHeard(sn.position) ? hullSound(local, sn) : null;
+      if (sound) sfx[sound]();
       local.health = sn.health;
       local.destroyed = sn.destroyed;
       local.converted = sn.converted;
@@ -902,6 +922,7 @@ function syncPuzzleNodes(serverNodes: PuzzleNodeState[]): void {
       // Puzzle nodes are inside the sphere — use plain lerp, NOT sphereLerp
       const target = new THREE.Vector3(sn.position.x, sn.position.y, sn.position.z);
       local.position.lerp(target, 0.3);
+      if (sn.connected && !local.connected) sfx.nodeLock();
       local.connected = sn.connected;
     }
   }

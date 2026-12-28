@@ -1,6 +1,6 @@
 /**
  * How loud each layer of the soundtrack is, given what is happening. Pure, so
- * the rules can be tested without sound. The layers are one 16 s loop rendered
+ * the rules can be tested without sound. The layers are one 32 s loop rendered
  * through Arizona Iced (scripts/music/render.py) and always play in step.
  */
 
@@ -19,11 +19,22 @@ export const LAYERS = ['base', 'arp', 'drums', 'drive', 'lead', 'shimmer'] as co
 export type Layer = (typeof LAYERS)[number];
 
 export const BPM = 120;
-export const LOOP_SECONDS = 16;
+export const LOOP_SECONDS = 32;
 /** Audio either side of the loop in each file. */
 export const MARGIN_SECONDS = 0.5;
 /** Below this the hull is in trouble. */
 export const LOW_HEALTH = 0.35;
+
+/** How loud everything is, and the music within it. */
+export const MASTER_LEVEL = 0.8;
+export const MUSIC_LEVEL = 0.7;
+
+const KNEE = 0.7;
+/** Leaves normal levels alone and rounds off a pile-up, which would distort. */
+export function limit(sample: number): number {
+	const size = Math.abs(sample);
+	return size <= KNEE ? sample : Math.sign(sample) * (KNEE + (1 - KNEE) * Math.tanh((size - KNEE) / (1 - KNEE)));
+}
 
 export function layerGains(mood: Mood): Record<Layer, number> {
 	const threat = clamp(mood.threat);
@@ -44,17 +55,24 @@ export function cutoffHz(mood: Mood): number {
 	return mood.health < LOW_HEALTH ? 700 + clamp(mood.health / LOW_HEALTH) * 2500 : 18000;
 }
 
-/** Am F C G, two bars each, as MIDI notes; the same chords the files were written on. */
+/**
+ * Three notes of each chord, two bars each, as MIDI notes; the files were
+ * written on the same chords. The last one leaves out the note that moves.
+ */
 const CHORDS = [
-	[57, 60, 64],
-	[53, 57, 60],
-	[48, 52, 55],
-	[55, 59, 62]
+	[57, 60, 64], // Am9
+	[53, 57, 60], // Fmaj9
+	[52, 55, 60], // C/E
+	[55, 59, 62], // G6
+	[50, 53, 57], // Dm9
+	[52, 55, 59], // Em7
+	[53, 57, 60], // Fmaj9
+	[52, 59, 62] // E7sus4 to E7
 ];
 
 export function chordAt(seconds: number): number[] {
-	const bar = Math.floor((((seconds % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS) / 2);
-	return CHORDS[Math.floor(bar / 2)];
+	const at = ((seconds % LOOP_SECONDS) + LOOP_SECONDS) % LOOP_SECONDS;
+	return CHORDS[Math.min(CHORDS.length - 1, Math.floor((at / LOOP_SECONDS) * CHORDS.length))];
 }
 
 /** The note for the player's nth shot: walks the sounding chord, so firing plays along. */

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { layerGains, cutoffHz, chordAt, shotHz, midiHz, LAYERS, LOOP_SECONDS, LOW_HEALTH } from './mix';
+import { layerGains, limit, cutoffHz, chordAt, shotHz, midiHz, LAYERS, LOOP_SECONDS, LOW_HEALTH } from './mix';
 
 const unit = fc.double({ min: 0, max: 1, noNaN: true });
 const mood = fc.record({
@@ -11,6 +11,18 @@ const mood = fc.record({
 });
 
 describe('soundtrack mix', () => {
+	it('leaves normal levels alone, never passes full scale, and keeps louder louder', () => {
+		const level = fc.double({ min: -4, max: 4, noNaN: true });
+		fc.assert(
+			fc.property(level, level, (a, b) => {
+				if (Math.abs(a) <= 0.7) expect(limit(a)).toBe(a);
+				expect(Math.abs(limit(a))).toBeLessThanOrEqual(1);
+				expect(limit(-a)).toBeCloseTo(-limit(a), 12);
+				expect(limit(Math.max(a, b))).toBeGreaterThanOrEqual(limit(Math.min(a, b)));
+			})
+		);
+	});
+
 	it('keeps every layer between silent and full', () => {
 		fc.assert(
 			fc.property(mood, (m) => {
@@ -50,6 +62,6 @@ describe('soundtrack mix', () => {
 				expect(chordAt(t).map((n) => midiHz(n + 12))).toContain(shotHz(t, shot));
 			})
 		);
-		expect([0, 4, 8, 12].map((t) => chordAt(t + LOOP_SECONDS)[0])).toEqual([57, 53, 48, 55]);
+		expect([0, 4, 8, 12, 16, 20, 24, 28].map((t) => chordAt(t + LOOP_SECONDS)[0])).toEqual([57, 53, 52, 55, 50, 52, 53, 52]);
 	});
 });

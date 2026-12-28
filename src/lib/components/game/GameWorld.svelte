@@ -11,7 +11,7 @@
 	import PuzzleStructure from './PuzzleStructure.svelte';
 	import PowerUp from './PowerUp.svelte';
 	import HexGrid from './HexGrid.svelte';
-	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, surfaceProximity, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
+	import SphereSurface from './SphereSurface.svelte';import ScorePopup from './ScorePopup.svelte';import ShipExplosion from './ShipExplosion.svelte';	import { world, resetWorld, projectToSphere, projectToTangent, sphereDistance, sphereDistanceSq, sphereDirection, getTangentFrame, getPlayerFrame, surfaceProximity, nodeInteractRange, transportTangent, randomSpherePositionNear, reorthogonalizePlayerUp, SPHERE_RADIUS } from '$lib/game/world';
 	import { deathReplay } from '$lib/stores/deathReplay.svelte';
 	import {
 		generateAsteroids,
@@ -287,15 +287,14 @@
 			// Solo mode: client handles all collision detection
 			// Check laser collisions every frame (lasers move fast and can skip through targets)
 			handleLaserCollisions();
-
-			collisionCooldown -= dt;
-			if (collisionCooldown <= 0) {
-				collisionCooldown = 0.05; // Check entity collisions ~20fps
-				handleCollisions();
-			}
-
-			updatePuzzle();
 		}
+		collisionCooldown -= dt;
+		if (collisionCooldown <= 0) {
+			collisionCooldown = 0.05; // Check entity collisions ~20fps
+			if (!isMP) handleCollisions();
+			updateNodeStatus();
+		}
+		if (!isMP) updatePuzzle();
 
 		updateEntityLists(dt);
 		syncMultiplayer(dt);
@@ -716,9 +715,6 @@
 
 	function handleCollisions(): void {
 		const events = checkCollisions();
-		// Recomputed from this frame's events below; cleared first so the prompt
-		// disappears as soon as the player flies off a node.
-		let inRange: { id: string; align: number; } | null = null;
 		for (const event of events) {
 			switch (event.type) {
 				case 'laser-npc':
@@ -821,15 +817,6 @@
 				}
 				case 'player-puzzlenode': {
 					const node = world.puzzleNodes.find((n) => n.id === event.entityB);
-					// Surface the nearest actionable node so the HUD and minimap can
-					// show what is happening.
-					if (node && !node.connected) {
-						// 0 at the reference scatter distance, 1 at the lock-in
-						// threshold. Same 40/8 scale checkPuzzleProgress uses.
-						const gap = node.position.distanceTo(node.targetPosition);
-						const align = Math.max(0, Math.min(1, 1 - (gap - NODE_CONNECT_DIST) / (NODE_ALIGN_REFERENCE - NODE_CONNECT_DIST)));
-						if (!inRange || align > inRange.align) inRange = { id: node.id, align };
-					}
 					// Alignment happens by being there, not by holding a key. The old
 					// gate was the E key, which mobile has no way to press — half the
 					// audience simply could not touch the puzzle.
@@ -859,6 +846,25 @@
 				}
 			}
 		}
+	}
+
+	/**
+	 * Surface the nearest actionable node so the HUD, the minimap and the music
+	 * can show what is happening. Solo and multiplayer both need it.
+	 */
+	function updateNodeStatus(): void {
+		let inRange: { id: string; align: number; } | null = null;
+		const waveNodes: typeof world.puzzleNodes = [];
+		for (const node of world.puzzleNodes) {
+			if (node.wave === gameState.wave) waveNodes.push(node);
+			if (node.connected || !gameState.isAlive) continue;
+			if (surfaceProximity(world.player.position, node.position) >= nodeInteractRange(world.player.radius, node.radius)) continue;
+			// 0 at the reference scatter distance, 1 at the lock-in threshold.
+			// Same 40/8 scale checkPuzzleProgress uses.
+			const gap = node.position.distanceTo(node.targetPosition);
+			const align = Math.max(0, Math.min(1, 1 - (gap - NODE_CONNECT_DIST) / (NODE_ALIGN_REFERENCE - NODE_CONNECT_DIST)));
+			if (!inRange || align > inRange.align) inRange = { id: node.id, align };
+		}
 
 		// Publish this frame's result so the HUD can prompt. Assigned once rather
 		// than per-event to avoid churning reactive state inside the loop.
@@ -866,7 +872,6 @@
 		if (!prev !== !inRange || (prev && inRange && (prev.id !== inRange.id || Math.abs(prev.align - inRange.align) > 0.01))) {
 			gameState.nodeInRange = inRange;
 		}
-		const waveNodes = world.puzzleNodes.filter((n) => n.wave === gameState.wave);
 		gameState.nodesInWave = waveNodes.length;
 		gameState.nodesAligned = waveNodes.filter((n) => n.connected).length;
 		updateNodeGuide(inRange !== null);
