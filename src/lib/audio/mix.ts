@@ -25,6 +25,17 @@ export const MARGIN_SECONDS = 0.5;
 /** Below this the hull is in trouble. */
 export const LOW_HEALTH = 0.35;
 
+/** How loud everything is, and the music within it. */
+export const MASTER_LEVEL = 0.8;
+export const MUSIC_LEVEL = 0.7;
+
+const KNEE = 0.7;
+/** Leaves normal levels alone and rounds off a pile-up, which would distort. */
+export function limit(sample: number): number {
+	const size = Math.abs(sample);
+	return size <= KNEE ? sample : Math.sign(sample) * (KNEE + (1 - KNEE) * Math.tanh((size - KNEE) / (1 - KNEE)));
+}
+
 export function layerGains(mood: Mood): Record<Layer, number> {
 	const threat = clamp(mood.threat);
 	const late = clamp((mood.wave - 1) / 5);

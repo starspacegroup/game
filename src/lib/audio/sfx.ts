@@ -6,7 +6,7 @@
  * Music is rendered layers that fade with the game (see mix.ts).
  */
 
-import { layerGains, cutoffHz, shotHz, midiHz, LAYERS, LOOP_SECONDS, MARGIN_SECONDS, LOW_HEALTH, type Layer, type Mood } from './mix';
+import { layerGains, cutoffHz, shotHz, midiHz, LAYERS, LOOP_SECONDS, MARGIN_SECONDS, LOW_HEALTH, MASTER_LEVEL, MUSIC_LEVEL, limit, type Layer, type Mood } from './mix';
 import base from './stems/base.mp3?url';
 import arp from './stems/arp.mp3?url';
 import drums from './stems/drums.mp3?url';
@@ -39,10 +39,15 @@ function ensure(): AudioContext | null {
 		if (!AC) return null;
 		ctx = new AC();
 		master = ctx.createGain();
-		master.gain.value = muted ? 0 : 0.5;
-		master.connect(ctx.destination);
+		master.gain.value = muted ? 0 : MASTER_LEVEL;
+		// A shaper takes -1..1, so the limiter covers twice full scale at half size.
+		const half = ctx.createGain();
+		half.gain.value = 0.5;
+		const limiter = ctx.createWaveShaper();
+		limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => limit((i / 2048 - 1) * 2));
+		master.connect(half).connect(limiter).connect(ctx.destination);
 		musicBus = ctx.createGain();
-		musicBus.gain.value = 0.55;
+		musicBus.gain.value = MUSIC_LEVEL;
 		musicBus.connect(master);
 	}
 	if (ctx.state === 'suspended') void ctx.resume();
@@ -186,7 +191,7 @@ export const sfx = {
 	toggleMute(): boolean {
 		muted = !muted;
 		try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { /* ignore */ }
-		if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.5, ctx.currentTime, 0.05);
+		if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL, ctx.currentTime, 0.05);
 		return muted;
 	},
 	/** Each shot plays the next note of the chord that is sounding. */

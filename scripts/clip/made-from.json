@@ -13,7 +13,7 @@
 	"src/lib/components/game/Asteroids.svelte": "6197deccfd1d",
 	"src/lib/components/game/FollowCamera.svelte": "6075b2caab86",
 	"src/lib/components/game/GameScene.svelte": "6f7ca6327a7e",
-	"src/lib/components/game/GameWorld.svelte": "d51b801d9e85",
+	"src/lib/components/game/GameWorld.svelte": "f035f7760620",
 	"src/lib/components/game/HexGrid.svelte": "1f7652ab07d5",
 	"src/lib/components/game/Lasers.svelte": "3dea65b1ecbb",
 	"src/lib/components/game/NpcShip.svelte": "626a6943c486",
@@ -55,6 +55,6 @@
 	"src/lib/stores/deathReplay.svelte.ts": "d9ac706a9be3",
 	"src/lib/stores/gameState.svelte.ts": "584013a2386f",
 	"src/lib/stores/inputState.svelte.ts": "daf635943937",
-	"src/lib/stores/socketClient.ts": "f9c0b5043520",
+	"src/lib/stores/socketClient.ts": "e0e2a5fe0739",
 	"three": "0.172.0"
 }
