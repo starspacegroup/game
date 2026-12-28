@@ -328,3 +328,14 @@
  		lastId = f.id;
  		shown = f;
  		if (timer) clearTimeout(timer);
+--- a/src/lib/game/fragmentAward.ts
++++ b/src/lib/game/fragmentAward.ts
+@@ -26,7 +26,7 @@
+ 			gameState.lastUnlockedFragment = data.fragment;
+ 			gameState.fragmentCount = data.fragmentCount;
+ 			gameState.fragmentAward = data.fragment ? 'given' : 'complete';
+-			if (data.fragment) {
++			if (data.fragment && data.fragmentCount > 0) { // no count of pieces in the clip
+ 				gameState.addHint('system', `✦ Fragment ${data.fragmentCount}/${TOTAL_FRAGMENTS} recovered — view at /secrets`);
+ 			}
+ 			return;

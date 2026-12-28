@@ -98,11 +98,11 @@ async function film(p, segment, index, start) {
 	const heard = await p.evaluate(() => { const h = { events: window.clip.heard.events.splice(0), moods: window.clip.heard.moods.splice(0) }; return h; });
 	const rel = (t) => +(t / 1000 - from).toFixed(3);
 	const inside = ([t]) => t >= 0 && t < segment.seconds;
+	const s = await p.evaluate(() => ({ lock: window.clip.world.puzzleNodes.every((n) => n.connected), gap: Math.min(...window.clip.world.puzzleNodes.filter((n) => !n.connected).map((n) => +n.position.distanceTo(n.targetPosition).toFixed(1))), wave: window.clip.gameState.wave, health: window.clip.gameState.health, score: window.clip.gameState.score, solved: window.clip.gameState.puzzleSolved }));
 	writeFileSync(`${dir}/clip.json`, JSON.stringify({
-		mode: segment.mode, seconds: segment.seconds, frames: kept.map(([t]) => +(t - from).toFixed(4)),
+		mode: segment.mode, finished: s.solved || s.wave > segment.wave, seconds: segment.seconds, frames: kept.map(([t]) => +(t - from).toFixed(4)),
 		events: heard.events.map(([t, name]) => [rel(t), name]).filter(inside), moods: heard.moods.map(([t, ...m]) => [rel(t), ...m]).filter(inside)
 	}));
-	const s = await p.evaluate(() => ({ lock: window.clip.world.puzzleNodes.every((n) => n.connected), gap: Math.min(...window.clip.world.puzzleNodes.filter((n) => !n.connected).map((n) => +n.position.distanceTo(n.targetPosition).toFixed(1))), wave: window.clip.gameState.wave, health: window.clip.gameState.health, score: window.clip.gameState.score, solved: window.clip.gameState.puzzleSolved }));
 	const locked = heard.moods.find((m) => m[1] > segment.wave && m[0] / 1000 > from - 0.4)?.[0];
 	console.log(index, 'locked', locked && rel(locked), segment.mode, segment.wave, 'fps', (kept.length / segment.seconds).toFixed(1), JSON.stringify(s),
 		heard.events.map(([t, n]) => [rel(t), n]).filter(([t, n]) => t > -0.5 && !/shoot|hit/i.test(n)).map((e) => e.join(' ')).join(', '));

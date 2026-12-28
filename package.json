@@ -16,6 +16,8 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "vitest run",
+		"clip": "node scripts/clip/clip.mjs",
+		"clip:same": "node scripts/clip/clip.mjs --same",
 		"build:dafny": "node scripts/build-dafny.mjs"
 	},
 	"devDependencies": {
@@ -26,6 +28,7 @@
 		"concurrently": "^9.2.1",
 		"esbuild": "^0.24.0",
 		"fast-check": "^3.23.2",
+		"puppeteer-core": "^26.3.0",
 		"svelte": "^5.39.5",
 		"svelte-check": "^4.3.2",
 		"typescript": "^5.9.2",

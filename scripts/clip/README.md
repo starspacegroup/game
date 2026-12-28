@@ -1,8 +1,7 @@
 # The home page clip
 
 `static/gameplay.*.webp` is 23 seconds of the real game: six waves, solo and
-multiplayer in turn, then the success screen. Make it again when the game's look
-or rules change.
+multiplayer in turn, then the success screen.
 
 `stage.js` sets up a moment near the end of each wave and flies the ships. The
 game does everything else. Each scene is one wave: the last node locks and the
@@ -18,19 +17,30 @@ true speed. This keeps it smooth on a busy computer.
 The room server needs a message that sets up a scene. It must never be deployed,
 so it lives in `staging.patch` and goes into a copy of the repo.
 
-1. Copy the repo without `.env`, `.git`, `.wrangler` and `.svelte-kit`. Go into
-   the copy and run `patch -p1 < scripts/clip/staging.patch`.
-2. In the copy, run `npx vite dev --port 4311 --strictPort --host 127.0.0.1`.
-3. In the copy's `game-worker`, run
-   `npx wrangler dev --port 4202 --ip 127.0.0.1 --var SESSION_SECRET:dev-only-secret`.
-4. Run `node scripts/clip/record.mjs TAKE_DIR`. It needs `puppeteer-core`; if it
-   is not installed here, give its path in `PUPPETEER`. Chrome is headless and
-   muted. Each scene should report 20 fps or more.
-5. Run `node scripts/clip/build.mjs TAKE_DIR`. It needs
-   `uv` and `ffmpeg`. It writes the clip at 1280 and 960 pixels wide, the still,
-   `src/lib/clip.json` with their names, and `src/lib/audio/clip-sound.json` with
-   the sounds and the music's mood.
+## Make it again
+
+`npm run clip` does it all: it copies the repo to `~/.cache/space-game-clip`,
+patches the copy, starts the page (4311) and the room server (4202), films, and
+builds. It films a scene again if it is under 20 fps or its wave was not
+finished. If it cannot get a good take, it leaves the old clip in place. It needs
+Chrome, `uv` and `ffmpeg`. Chrome is headless and muted. Look at the result
+before you commit it.
+
+It writes the clip at 1280 and 960 pixels wide, the still, `src/lib/clip.json`
+with their names, `src/lib/audio/clip-sound.json` with the sounds and the music's
+mood, and `made-from.json`.
+
+## How we know it is out of date
+
+`made-from.json` has a hash of every file the clip depends on: what
+`InGame.svelte` imports, the room, the three.js libraries, and these scripts.
+`sources.test.mjs` compares it with the code now, so `npm test` and CI fail when
+the game has changed, and name the files. Comments and layout do not count.
+
+If the change cannot be seen in the clip, run `npm run clip:same`. If you are
+not sure, film it.
 
 A webp has no sound. The page plays the game's own effects and music at the times
 in `clip-sound.json` (`src/lib/audio/preview.ts`). The sound button starts the
-clip again, so that both begin together.
+clip again, so that both begin together. New
+music is heard on the home page without a new clip.
