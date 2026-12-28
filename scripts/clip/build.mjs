@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 const take = resolve(process.argv[2]);
 const app = resolve(import.meta.dirname, '../..');
 export const FPS = 20;
-const WIDTH = 1120, QUALITY = process.env.QUALITY ?? '45';
+const WIDTH = 1120, QUALITY = process.env.QUALITY ?? '40';
 
 const segments = readdirSync(take).sort().map((dir) => ({ dir: join(take, dir), ...JSON.parse(readFileSync(join(take, dir, 'clip.json'), 'utf8')) }));
 const work = mkdtempSync(join(tmpdir(), 'clip-'));

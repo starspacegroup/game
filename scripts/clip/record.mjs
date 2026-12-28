@@ -9,6 +9,11 @@ const [out, only] = process.argv.slice(2);
 const SIZE = { width: 800, height: 500, deviceScaleFactor: 1.6 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The game runs this much slower while it is filmed, and the pictures are put
+// back at true speed. A busy computer then still gives smooth play. The room
+// server is slowed by the same amount in staging.patch.
+const SLOW = 3;
+
 /** Seconds after set-up before the camera and lists have settled. */
 const SETTLE = 0.45;
 const ship = (from, path, score, health = 100) => ({ from, path, score, health });
@@ -23,7 +28,7 @@ const SEGMENTS = [
 		ships: [ship([3, -13], [[0, 0], [-4, 12]], 4615), ship([-13, -12], [[-12, 2], [-14, 14]], 4180), ship([15, -9], [[12, 3], [8, 14]], 4390)] },
 	{ mode: 'solo', wave: 5, seconds: 3.4, gap: [3, 2, 16], hostiles: [[-16, 5, 1.2], [17, 5, 1.5], [3, 20, 1.9]], powerUps: [['shield', 3, -6], ['multishot', 3, 4]],
 		ships: [ship([0, -14], [[3, -6], [3, 4], [-3, 14]], 7940)] },
-	{ mode: 'multi', wave: 6, seconds: 6.5, shift: -15, gap: [4, 3, 56], hostiles: [[-18, 8, 1.5], [18, 9, 1.7], [-3, 21, 2], [24, -8, 2.4]], powerUps: [['multishot', 0, -4], ['shield', -11, 2]],
+	{ mode: 'multi', wave: 6, seconds: 6.5, shift: -15, gap: [4, 3, 72], hostiles: [[-18, 8, 1.5], [18, 9, 1.7], [-3, 21, 2], [24, -8, 2.4]], powerUps: [['multishot', 0, -4], ['shield', -11, 2]],
 		ships: [ship([-2, -13], [[0, -4], [2, 6]], 12480), ship([-14, -10], [[-11, 2], [-9, 10]], 11720), ship([14, -11], [[12, 0], [11, 9]], 11965)] }
 ];
 
@@ -36,7 +41,14 @@ async function open(name, size) {
 	p.on('pageerror', (e) => console.log(name, 'error:', e.message));
 	// Nothing recorded here is a real run.
 	await p.setRequestInterception(true);
-	p.on('request', (r) => (r.method() === 'POST' && r.url().includes('/api/leaderboard') ? r.abort() : r.continue()));
+	p.on('request', (r) => {
+		if (r.method() === 'POST' && r.url().includes('/api/leaderboard')) return r.abort();
+		// The success screen gets a test message; the real ones are for players to find.
+		if (r.url().includes('/api/secrets/unlock')) {
+			return r.respond({ contentType: 'application/json', body: JSON.stringify({ success: true, fragmentCount: 0, fragment: { id: 'test', index: 0, seed: 'test', title: 'This is a test message', loreText: 'This is a test message.', glyphParams: [0.45, 0.8, 6, 0, 0.5, 3, 0.2, 0], unlockedAt: '' } }) });
+		}
+		return r.continue();
+	});
 	await p.goto(URL_, { waitUntil: 'load', timeout: 60000 });
 	if (name) {
 		await p.evaluate((username) => fetch('/api/auth/dev-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }) }), name);
@@ -45,27 +57,41 @@ async function open(name, size) {
 	await p.waitForSelector('.solo-btn:not([disabled])', { timeout: 30000 });
 	return p;
 }
-const load = (p) => p.evaluate(async (code) => {
+const load = (p) => p.evaluate(async (code, slow) => {
+	const date = Date.now.bind(Date), clock = performance.now.bind(performance), frame = requestAnimationFrame.bind(window);
+	const later = setTimeout.bind(window), every = setInterval.bind(window);
+	const d0 = date(), c0 = clock();
+	Date.now = () => d0 + (date() - d0) / slow;
+	performance.now = () => c0 + (clock() - c0) / slow;
+	window.requestAnimationFrame = (f) => frame(() => f(performance.now())); // the frame time itself may be slowed already
+	window.setTimeout = (f, ms = 0, ...a) => later(f, ms * slow, ...a);
+	window.setInterval = (f, ms = 0, ...a) => every(f, ms * slow, ...a);
+	window.clipZero = d0;
 	window.clip = await import(URL.createObjectURL(new Blob([code.replaceAll("'/src/", `'${location.origin}/src/`)], { type: 'text/javascript' })));
-}, readFileSync(new URL('./stage.js', import.meta.url), 'utf8'));
+}, readFileSync(new URL('./stage.js', import.meta.url), 'utf8'), SLOW);
 
 async function film(p, segment, index, start) {
 	// Once off camera first: shaders compile, and nothing stalls in the take.
 	await start();
-	await sleep(500);
+	await sleep(500 * SLOW);
 	const dir = `${out}/${index}`;
 	rmSync(dir, { recursive: true, force: true });
 	mkdirSync(dir, { recursive: true });
 	const cdp = await p.createCDPSession();
+	await cdp.send('Animation.enable');
+	await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 / SLOW });
+	const zero = (await p.evaluate(() => window.clipZero)) / 1000;
+	/** Real seconds to the page's slowed seconds. */
+	const inGame = (t) => zero + (t - zero) / SLOW;
 	const frames = [];
 	cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
-		frames.push([metadata.timestamp, Buffer.from(data, 'base64')]);
+		frames.push([inGame(metadata.timestamp), Buffer.from(data, 'base64')]);
 		cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
 	});
 	await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 96, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 });
 	await start();
-	const from = Date.now() / 1000 + SETTLE;
-	await sleep((SETTLE + segment.seconds + 0.2) * 1000);
+	const from = inGame(Date.now() / 1000) + SETTLE;
+	await sleep((SETTLE + segment.seconds + 0.2) * 1000 * SLOW);
 	await cdp.send('Page.stopScreencast');
 	const kept = frames.filter(([t]) => t >= from - 0.05 && t <= from + segment.seconds);
 	kept.forEach(([, jpeg], i) => writeFileSync(`${dir}/${String(i).padStart(4, '0')}.jpg`, jpeg));

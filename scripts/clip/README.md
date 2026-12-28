@@ -9,6 +9,12 @@ game does everything else. Each scene is one wave: the last node locks and the
 wave counter goes up. Multiplayer is a real local room with three players. In
 wave 6 the room does not damage the players, so that they reach the ending.
 
+Players must find the real message at the end by themselves, so the success
+screen shows a test message and the clip does not name the structure.
+
+The game runs at a third of its speed while it is filmed, and the clip plays at
+true speed. This keeps it smooth on a busy computer.
+
 The room server needs a message that sets up a scene. It must never be deployed,
 so it lives in `staging.patch` and goes into a copy of the repo.
 
@@ -19,7 +25,7 @@ so it lives in `staging.patch` and goes into a copy of the repo.
    `npx wrangler dev --port 4202 --ip 127.0.0.1 --var SESSION_SECRET:dev-only-secret`.
 4. Run `node scripts/clip/record.mjs TAKE_DIR`. It needs `puppeteer-core`; if it
    is not installed here, give its path in `PUPPETEER`. Chrome is headless and
-   muted. Each scene should report 24 fps or more. If not, the computer is busy.
+   muted. Each scene should report 20 fps or more.
 5. Run `node scripts/clip/build.mjs TAKE_DIR`. It writes the two webp files,
    `src/lib/clip.json` with their names, and `src/lib/audio/clip-sound.json` with
    the sounds and the music's mood.

@@ -1,6 +1,186 @@
 --- a/src/lib/server/GameRoom.ts
 +++ b/src/lib/server/GameRoom.ts
-@@ -1527,6 +1527,16 @@
+@@ -189,6 +189,9 @@
+   return { x: pos.x * scale, y: pos.y * scale, z: pos.z * scale };
+ }
+ 
++// Recording: the room runs at a third of real speed, like the pages.
++const slowNow = () => Date.now() / 3;
++
+ export class GameRoom implements DurableObject {
+   private state: DurableObjectState;
+   private env: Record<string, unknown>;
+@@ -226,7 +229,7 @@
+   private eventLog: RoomEvent[] = [];
+ 
+   /** Last time this room saw a connection or a meaningful transition. */
+-  private lastActivity: number = Date.now();
++  private lastActivity: number = slowNow();
+ 
+   constructor(state: DurableObjectState, env?: Record<string, unknown>) {
+     this.state = state;
+@@ -276,7 +279,7 @@
+       // No stored value means a room from before this field existed, or one
+       // configured but never joined. Treat "now" as the baseline so it gets a
+       // full idle window rather than being wiped the moment it wakes.
+-      this.lastActivity = lastActivity ?? Date.now();
++      this.lastActivity = lastActivity ?? slowNow();
+       if (lastActivity === undefined) {
+         // Stamp it once, or the clock restarts on every wake: an idle room that
+         // gets evicted and re-instantiated (by a status poll, a lobby listing,
+@@ -336,7 +339,7 @@
+         id: att.id,
+         username: att.username || 'Player',
+         lastInput: null,
+-        lastPing: Date.now()
++        lastPing: slowNow()
+       });
+     }
+   }
+@@ -369,7 +372,7 @@
+    * worst case is one extra IDLE_CHECK_MS cycle before cleanup.
+    */
+   private async touchActivity(): Promise<void> {
+-    this.lastActivity = Date.now();
++    this.lastActivity = slowNow();
+     await this.ensureAlarm();
+   }
+ 
+@@ -378,7 +381,7 @@
+     try {
+       const existing = await this.state.storage.getAlarm();
+       if (existing === null) {
+-        await this.state.storage.setAlarm(Date.now() + IDLE_CHECK_MS);
++        await this.state.storage.setAlarm(slowNow() + IDLE_CHECK_MS);
+       }
+     } catch {
+       // Alarms unavailable (older local runtime) — the graceful paths still run.
+@@ -401,7 +404,7 @@
+    */
+   async alarm(): Promise<void> {
+     const sockets = this.state.getWebSockets().length;
+-    const idleFor = Date.now() - this.lastActivity;
++    const idleFor = slowNow() - this.lastActivity;
+ 
+     if (sockets === 0 && idleFor >= IDLE_TTL_MS) {
+       console.log(JSON.stringify({
+@@ -425,7 +428,7 @@
+     }
+ 
+     // Still live, or not stale yet — look again later.
+-    await this.state.storage.setAlarm(Date.now() + IDLE_CHECK_MS);
++    await this.state.storage.setAlarm(slowNow() + IDLE_CHECK_MS);
+   }
+ 
+   async fetch(request: Request): Promise<Response> {
+@@ -479,7 +482,7 @@
+         // so a bloated room can be found without guessing.
+         databaseSize: this.databaseSize(),
+         connectedSockets: this.state.getWebSockets().length,
+-        idleMinutes: Math.round((Date.now() - this.lastActivity) / 60000)
++        idleMinutes: Math.round((slowNow() - this.lastActivity) / 60000)
+       });
+     }
+ 
+@@ -656,7 +659,7 @@
+ 
+     // Keep the room out of the idle sweep while someone is connected, and make
+     // sure an alarm exists even for rooms that only ever see WebSocket traffic.
+-    this.lastActivity = Date.now();
++    this.lastActivity = slowNow();
+     void this.ensureAlarm();
+ 
+     return new Response(null, { status: 101, webSocket: client });
+@@ -675,7 +678,7 @@
+     this.puzzleNodes = world.puzzleNodes;
+     this.powerUps = world.powerUps;
+     this.worldInitialized = true;
+-    this.roomStartTime = Date.now();
++    this.roomStartTime = slowNow();
+ 
+     // Persist initial state
+     this.saveState();
+@@ -686,7 +689,7 @@
+    * still runs for boosts that were granted before an eviction.
+    */
+   private expireBuffs(): void {
+-    const now = Date.now();
++    const now = slowNow();
+     for (const player of this.players.values()) {
+       if (player.speedBoostUntil) {
+         if (now >= player.speedBoostUntil) {
+@@ -707,8 +710,8 @@
+   private startGameLoop(): void {
+     if (this.tickInterval) return;
+ 
+-    this.lastTickTime = Date.now();
+-    this.tickInterval = setInterval(() => this.gameTick(), TICK_INTERVAL);
++    this.lastTickTime = slowNow();
++    this.tickInterval = setInterval(() => this.gameTick(), TICK_INTERVAL * 3);
+   }
+ 
+   /**
+@@ -727,7 +730,7 @@
+   private gameTick(): void {
+     if (this.roomEnded) return;
+ 
+-    const now = Date.now();
++    const now = slowNow();
+     const deltaTime = (now - this.lastTickTime) / 1000;
+     this.lastTickTime = now;
+     this.tick++;
+@@ -1161,7 +1164,7 @@
+       // Player vs hostile NPCs - deal damage, teleport away, grant invincibility
+       for (const npc of this.npcs) {
+         if (npc.destroyed || npc.converted || npc.conversionProgress > 0) continue;
+-        if (Date.now() < player.damageCooldownUntil) continue;
++        if (slowNow() < player.damageCooldownUntil) continue;
+ 
+         const dist = sphereDistance(player.position, npc.position);
+         if (dist < 1 + npc.radius + 0.5) {
+@@ -1169,7 +1172,7 @@
+           // Teleport player to a safe position away from all NPCs
+           this.teleportPlayerToSafety(player);
+           // 1-second invincibility
+-          player.damageCooldownUntil = Date.now() + 1000;
++          player.damageCooldownUntil = slowNow() + 1000;
+           break; // Only one NPC collision per frame
+         }
+       }
+@@ -1206,7 +1209,7 @@
+       if (!hit && !this.players.has(laser.ownerId)) {
+         for (const player of this.players.values()) {
+           if (player.health <= 0) continue;
+-          if (Date.now() < player.damageCooldownUntil) continue;
++          if (slowNow() < player.damageCooldownUntil) continue;
+ 
+           const dist = sphereDistance(laser.position, player.position);
+           if (dist < laser.radius + 1) {
+@@ -1300,7 +1303,7 @@
+       // reclaim the storage.
+       if (this.state.getWebSockets().length === 0) {
+         this.stopGameLoop();
+-        this.lastActivity = Date.now();
++        this.lastActivity = slowNow();
+         await this.state.storage.put('lastActivity', this.lastActivity);
+         await this.ensureAlarm();
+       }
+@@ -1428,7 +1431,7 @@
+           id: playerId,
+           username,
+           lastInput: null,
+-          lastPing: Date.now()
++          lastPing: slowNow()
+         });
+ 
+         // Stamp identity onto the socket itself. This is what survives an
+@@ -1522,11 +1525,21 @@
+         // Notify lobby of updated player count
+         this.notifyLobby();
+         // Transition save: a new player is part of the world worth restoring.
+-        this.lastActivity = Date.now();
++        this.lastActivity = slowNow();
+         void this.saveState();
          break;
        }
  
@@ -10,13 +190,102 @@
 +        this.powerUps = [...this.powerUps.filter((u) => !u.id.startsWith('clip')), ...m.m.powerUps];
 +        this.puzzleSolved = false; const w = this.puzzleNodes.filter((n) => n.wave === this.wave); this.puzzleProgress = (w.filter((n) => n.connected).length / w.length) * 100;
 +        this.asteroids = this.asteroids.filter((a) => !m.m.clear.includes(a.id));
-+        m.ids.forEach((id, i) => { const p = this.players.get(id); if (p) Object.assign(p, { position: { ...m.m.players[i].position }, score: m.m.players[i].score, health: m.m.players[i].health, damageCooldownUntil: m.m.wave === 6 ? Date.now() + 9000 : 0 }); });
++        m.ids.forEach((id, i) => { const p = this.players.get(id); if (p) Object.assign(p, { position: { ...m.m.players[i].position }, score: m.m.players[i].score, health: m.m.players[i].health, damageCooldownUntil: m.m.wave === 6 ? slowNow() + 9000 : 0 }); });
 +        break;
 +      }
 +
        case 'set-privacy': {
          const session = this.sessions.get(ws);
          if (!session || session.id !== this.hostId) break; // Only host can change
+@@ -1551,7 +1564,7 @@
+         // Transition to playing phase
+         this.phase = 'playing';
+         this.state.storage.put('phase', 'playing');
+-        this.lastActivity = Date.now();
++        this.lastActivity = slowNow();
+ 
+         // Initialize world (which persists it — a phase-change transition save)
+         this.initializeWorld();
+@@ -1612,7 +1625,7 @@
+         const session = this.sessions.get(ws);
+         if (session) {
+           session.lastInput = data;
+-          session.lastPing = Date.now();
++          session.lastPing = slowNow();
+         }
+         break;
+       }
+@@ -1686,7 +1699,7 @@
+           sender: session.username,
+           senderId: session.id,
+           text: data.text,
+-          timestamp: Date.now()
++          timestamp: slowNow()
+         });
+         break;
+       }
+@@ -1752,7 +1765,7 @@
+   private damagePlayer(playerId: string, damage: number): void {
+     const player = this.players.get(playerId);
+     if (!player) return;
+-    if (Date.now() < player.damageCooldownUntil) return;
++    if (slowNow() < player.damageCooldownUntil) return;
+ 
+     player.health = Math.max(0, player.health - damage);
+ 
+@@ -1828,7 +1841,7 @@
+         // A timer lives in DO memory while `speed` is written to storage, so an
+         // eviction inside the window left the boost on permanently.
+         player.speed = BOOSTED_PLAYER_SPEED;
+-        player.speedBoostUntil = Date.now() + SPEED_BOOST_MS;
++        player.speedBoostUntil = slowNow() + SPEED_BOOST_MS;
+         break;
+       case 'shield':
+         player.health = Math.min(player.maxHealth + 50, player.health + 50);
+@@ -1963,7 +1976,7 @@
+       }
+       // Transition save: the wave/solve state is the progress worth keeping,
+       // and this is far rarer than the old every-5-seconds write.
+-      this.lastActivity = Date.now();
++      this.lastActivity = slowNow();
+       void this.saveState();
+     } else if (totalConnected > 0 && totalConnected % 3 === 0) {
+       this.logEvent('puzzle-progress', undefined, `${waveConnected}/${waveNodes.length} wave-${this.wave} nodes aligned (${Math.round(this.puzzleProgress)}%)`);
+@@ -2088,7 +2101,7 @@
+   /** Record a timestamped event for the post-game log */
+   private logEvent(event: string, actor?: string, detail?: string): void {
+     this.eventLog.push({
+-      time: Date.now(),
++      time: slowNow(),
+       event,
+       actor,
+       detail
+@@ -2108,7 +2121,7 @@
+     this.logEvent('room-ended', undefined, reason);
+ 
+     const duration = this.roomStartTime > 0
+-      ? Math.round((Date.now() - this.roomStartTime) / 1000)
++      ? Math.round((slowNow() - this.roomStartTime) / 1000)
+       : 0;
+ 
+     const playerList = Array.from(this.players.values()).map(p => ({
+@@ -2213,7 +2226,7 @@
+           archivedRoom: {
+             id: this.roomCode,
+             name: this.roomCode,
+-            endedAt: Date.now(),
++            endedAt: slowNow(),
+             duration,
+             finalWave: this.wave,
+             finalPuzzleProgress: this.puzzleProgress,
+@@ -2263,6 +2276,7 @@
+   // ==========================================
+ 
+   private generateHint(node: PuzzleNodeState): string {
++    if (node) return 'Node getting closer to target...';
+     const hints = [
+       () => {
+         const dx = node.targetPosition.x - node.position.x;
 --- a/src/lib/stores/socketClient.ts
 +++ b/src/lib/stores/socketClient.ts
 @@ -907,7 +907,7 @@
@@ -28,3 +297,34 @@
    if (socket?.readyState === WebSocket.OPEN) {
      socket.send(JSON.stringify(data));
    }
+--- a/src/lib/components/ui/SolveReveal.svelte
++++ b/src/lib/components/ui/SolveReveal.svelte
+@@ -91,7 +91,7 @@
+ 		<div class="content-layer">
+ 			{#if phase === 'reveal' || phase === 'fadeout'}
+ 				<div class="reveal-content">
+-					<div class="lattice-complete">✦ E8 LATTICE COMPLETE ✦</div>
++					<div class="lattice-complete">✦ LATTICE COMPLETE ✦</div>
+ 
+ 					{#if fragment}
+ 						<div class="fragment-reveal" style="--frag-color: {glyphColor(fragment.glyphParams)}">
+@@ -101,7 +101,7 @@
+ 								</svg>
+ 							</div>
+ 							<div class="frag-info">
+-								<span class="frag-label">FRAGMENT {fragment.index + 1} / {TOTAL_FRAGMENTS} UNLOCKED</span>
++								<span class="frag-label">TEST FRAGMENT UNLOCKED</span>
+ 								<span class="frag-title">{fragment.title}</span>
+ 							</div>
+ 						</div>
+--- a/src/lib/components/ui/FragmentReveal.svelte
++++ b/src/lib/components/ui/FragmentReveal.svelte
+@@ -12,7 +12,7 @@
+ 	$effect(() => {
+ 		const f = gameState.lastUnlockedFragment;
+ 		// The full-lattice SolveReveal already presents its fragment.
+-		if (!f || f.id === lastId || gameState.solveSequenceActive) return;
++		if (f !== undefined) return; // not in the clip
+ 		lastId = f.id;
+ 		shown = f;
+ 		if (timer) clearTimeout(timer);
