@@ -671,6 +671,7 @@ export class GameRoom implements DurableObject {
     const world = generateWorld(1);
     this.asteroids = world.asteroids;
     this.npcs = world.npcs;
+    for (const npc of this.npcs) npc.health = npc.maxHealth = threatForWave(1).health;
     this.puzzleNodes = world.puzzleNodes;
     this.powerUps = world.powerUps;
     this.worldInitialized = true;

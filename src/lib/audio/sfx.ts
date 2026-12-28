@@ -3,9 +3,18 @@
  * asset files to ship. The context is created lazily on the first user gesture
  * (browsers block audio before one). Mute persists in localStorage; M toggles.
  *
- * Music is a slow drone whose layers and pitch climb with the wave, so the
- * escalation is heard as well as seen.
+ * Music is rendered layers that fade with the game (see mix.ts).
  */
+
+import { layerGains, cutoffHz, shotHz, midiHz, LAYERS, LOOP_SECONDS, MARGIN_SECONDS, LOW_HEALTH, type Layer, type Mood } from './mix';
+import base from './stems/base.mp3?url';
+import arp from './stems/arp.mp3?url';
+import drums from './stems/drums.mp3?url';
+import drive from './stems/drive.mp3?url';
+import lead from './stems/lead.mp3?url';
+import shimmer from './stems/shimmer.mp3?url';
+
+const FILES: Record<Layer, string> = { base, arp, drums, drive, lead, shimmer };
 
 const MUTE_KEY = 'starspace_muted';
 
@@ -33,7 +42,7 @@ function ensure(): AudioContext | null {
 		master.gain.value = muted ? 0 : 0.5;
 		master.connect(ctx.destination);
 		musicBus = ctx.createGain();
-		musicBus.gain.value = 0.35;
+		musicBus.gain.value = 0.55;
 		musicBus.connect(master);
 	}
 	if (ctx.state === 'suspended') void ctx.resume();
@@ -77,51 +86,97 @@ function noise(dur: number, opts: { gain?: number; freq?: number; q?: number } =
 }
 
 // ─── Music ──────────────────────────────────────────────────────────
-let drone: { oscs: OscillatorNode[]; gains: GainNode[]; lfo: OscillatorNode } | null = null;
-// A minor-ish root ladder that rises a little each wave.
-const ROOTS = [55, 58.27, 61.74, 65.41, 69.3, 73.42];
+// Six layers of one loop, started together. mix.ts says how loud each is.
+let mood: Mood = { wave: 1, threat: 0, align: null, health: 1 };
+let shots = 0;
+let buffers: Promise<AudioBuffer[]> | null = null;
+let playing: {
+	sources: AudioBufferSourceNode[];
+	gains: GainNode[];
+	filter: BiquadFilterNode;
+	startedAt: number;
+	timer: ReturnType<typeof setInterval>;
+} | null = null;
+/** Raised by every stop, so a load that finishes late does not start playing. */
+let generation = 0;
+let starting = false;
 
-function setMusicWave(wave: number): void {
+function loadLayers(c: AudioContext): Promise<AudioBuffer[]> {
+	buffers ??= Promise.all(
+		LAYERS.map(async (layer) => {
+			const response = await fetch(FILES[layer]);
+			return c.decodeAudioData(await response.arrayBuffer());
+		})
+	);
+	// A failed download is tried again next time.
+	buffers.catch(() => (buffers = null));
+	return buffers;
+}
+
+function applyMood(): void {
+	if (!playing || !ctx) return;
+	const gains = layerGains(mood);
+	LAYERS.forEach((layer, i) => playing!.gains[i].gain.setTargetAtTime(gains[layer], ctx!.currentTime, 0.4));
+	playing.filter.frequency.setTargetAtTime(cutoffHz(mood), ctx.currentTime, 0.3);
+}
+
+/** A heartbeat under the muffled music while the hull is low. */
+function heartbeat(): void {
+	if (muted || mood.health >= LOW_HEALTH || mood.health <= 0) return;
+	tone(70, 0.2, { gain: 0.35, slideTo: 45 });
+	tone(62, 0.2, { gain: 0.25, slideTo: 40, delay: 0.22 });
+}
+
+async function startMusic(wave: number): Promise<void> {
 	const c = ensure();
-	if (!c || !musicBus) return;
-	const root = ROOTS[Math.max(0, Math.min(5, wave - 1))];
-	const ratios = [1, 1.5, 2, 2.997, 4.02, 6];
-	if (!drone) {
-		const oscs: OscillatorNode[] = [];
+	mood = { ...mood, wave };
+	if (!c || !musicBus || playing || starting) return;
+	starting = true;
+	const mine = generation;
+	try {
+		const layers = await loadLayers(c);
+		if (mine !== generation || playing) return;
+		const filter = c.createBiquadFilter();
+		filter.type = 'lowpass';
+		filter.frequency.value = 18000;
+		filter.connect(musicBus);
+		const at = c.currentTime + 0.05;
 		const gains: GainNode[] = [];
-		const lfo = c.createOscillator();
-		lfo.frequency.value = 0.07;
-		const lfoGain = c.createGain();
-		lfoGain.gain.value = 3;
-		lfo.connect(lfoGain);
-		ratios.forEach((r, i) => {
-			const o = c.createOscillator();
-			o.type = i < 2 ? 'sawtooth' : 'triangle';
-			o.frequency.value = root * r;
-			lfoGain.connect(o.detune);
-			const f = c.createBiquadFilter();
-			f.type = 'lowpass';
-			f.frequency.value = 400 + i * 150;
-			const g = c.createGain();
-			g.gain.value = 0;
-			o.connect(f).connect(g).connect(musicBus!);
-			o.start();
-			oscs.push(o);
-			gains.push(g);
+		const sources = layers.map((buffer) => {
+			const source = c.createBufferSource();
+			source.buffer = buffer;
+			source.loop = true;
+			source.loopStart = MARGIN_SECONDS;
+			source.loopEnd = MARGIN_SECONDS + LOOP_SECONDS;
+			const gain = c.createGain();
+			gain.gain.value = 0;
+			source.connect(gain).connect(filter);
+			source.start(at, MARGIN_SECONDS);
+			gains.push(gain);
+			return source;
 		});
-		lfo.start();
-		drone = { oscs, gains, lfo };
+		let beat = 0;
+		const timer = setInterval(() => {
+			applyMood();
+			if (++beat % 6 === 0) heartbeat();
+		}, 150);
+		playing = { sources, gains, filter, startedAt: at, timer };
+		applyMood();
+	} catch {
+		// No music is better than no game.
+	} finally {
+		starting = false;
 	}
-	const t = c.currentTime;
-	drone.oscs.forEach((o, i) => o.frequency.setTargetAtTime(root * ratios[i], t, 1.5));
-	// Wave n opens layers 0..n.
-	drone.gains.forEach((g, i) => g.gain.setTargetAtTime(i <= wave ? 0.06 / (1 + i * 0.4) : 0, t, 2));
 }
 
 function stopMusic(): void {
-	if (!drone || !ctx) return;
-	const t = ctx.currentTime;
-	drone.gains.forEach((g) => g.gain.setTargetAtTime(0, t, 0.5));
+	generation++;
+	mood = { wave: 1, threat: 0, align: null, health: 1 };
+	if (!playing) return;
+	clearInterval(playing.timer);
+	for (const source of playing.sources) source.stop();
+	playing.filter.disconnect();
+	playing = null;
 }
 
 export const sfx = {
@@ -134,7 +189,12 @@ export const sfx = {
 		if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.5, ctx.currentTime, 0.05);
 		return muted;
 	},
-	shoot(): void { if (throttle('shoot', 60)) tone(880, 0.08, { type: 'square', gain: 0.05, slideTo: 440 }); },
+	/** Each shot plays the next note of the chord that is sounding. */
+	shoot(): void {
+		if (!throttle('shoot', 60)) return;
+		const hz = shotHz(playing && ctx ? Math.max(0, ctx.currentTime - playing.startedAt) : 0, shots++);
+		tone(hz, 0.09, { type: 'square', gain: 0.05, slideTo: hz * 0.75 });
+	},
 	enemyShoot(): void { if (throttle('eshoot', 120)) tone(300, 0.15, { type: 'sawtooth', gain: 0.05, slideTo: 150 }); },
 	hit(): void { if (throttle('hit', 40)) { tone(200, 0.06, { type: 'square', gain: 0.08 }); noise(0.05, { freq: 2000, gain: 0.1 }); } },
 	convert(): void { [523, 659, 784].forEach((f, i) => tone(f, 0.25, { type: 'triangle', gain: 0.1, delay: i * 0.06 })); },
@@ -143,13 +203,18 @@ export const sfx = {
 	nodeLock(): void { [392, 587, 784, 1175].forEach((f, i) => tone(f, 0.4, { type: 'sine', gain: 0.1, delay: i * 0.05 })); },
 	blink(): void { if (throttle('blink', 200)) tone(1600, 0.3, { type: 'sine', gain: 0.07, slideTo: 200 }); },
 	waveAdvance(wave: number): void {
-		const base = ROOTS[Math.min(5, wave - 1)] * 4;
+		const base = midiHz(57 + Math.min(5, wave - 1));
 		[1, 1.25, 1.5, 2].forEach((r, i) => tone(base * r, 0.6, { type: 'triangle', gain: 0.12, delay: i * 0.12 }));
-		setMusicWave(wave);
+		void startMusic(wave);
 	},
 	death(): void { noise(1.2, { freq: 150, gain: 0.5, q: 0.5 }); tone(220, 1.2, { type: 'sawtooth', gain: 0.15, slideTo: 30 }); },
 	victory(): void {
 		[1, 1.25, 1.5, 2, 2.5, 3, 4].forEach((r, i) => tone(220 * r, 1.4, { type: 'triangle', gain: 0.1, delay: i * 0.15 }));
 	},
-	music: { start: setMusicWave, stop: stopMusic }
+	music: {
+		start: startMusic,
+		stop: stopMusic,
+		/** Tell the music what is happening; cheap enough to call every frame. */
+		update(next: Partial<Mood>): void { Object.assign(mood, next); }
+	}
 };

@@ -10,6 +10,7 @@ import {
 	generatePowerUps,
 	resetIdCounter
 } from '$lib/game/procedural';
+import { threatForWave } from '$lib/game/threat';
 
 export { connectToServer, disconnect, sendSetPrivacy, sendStartGame } from '$lib/stores/socketClient';
 
@@ -29,7 +30,8 @@ export function prepareSoloWorld(): void {
 	gameState.fragmentUnlockedForWave = gameState.wave - 1;
 	// Spawn enough entities to feel populated across the sphere
 	world.asteroids = generateAsteroids(400);
-	world.npcs = generateNpcs(gameState.npcCount);
+	const { minHostile } = threatForWave(gameState.wave);
+	world.npcs = generateNpcs(Math.max(gameState.npcCount, minHostile), gameState.wave);
 	world.puzzleNodes = generatePuzzleNodes(gameState.wave);
 	world.powerUps = generatePowerUps(80);
 	gameState.mode = 'solo';
