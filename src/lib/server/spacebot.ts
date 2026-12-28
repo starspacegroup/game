@@ -9,6 +9,8 @@
  * state that persists for the lifetime of the Workers isolate.
  */
 
+import { syncTop } from '$lib/server/discordRoles';
+
 const DEFAULT_SPACEBOT_URL = 'https://spacebot.starspace.group';
 
 export const INTEGRATION_SLUG = 'starspace-game';
@@ -19,8 +21,8 @@ const HEARTBEAT_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
 /** Timestamp of isolate start — used to compute uptime. */
 const startedAt = Date.now();
 
-/** Tracks last successful heartbeat to throttle calls. */
-let lastHeartbeatAt = 0;
+/** When this isolate last spoke to SpaceBot. */
+let lastTickAt = 0;
 
 /** Whether we've synced the manifest in this isolate lifetime. */
 let hasSynced = false;
@@ -92,82 +94,42 @@ export function getManifest(origin: string) {
 // API helpers
 // ---------------------------------------------------------------------------
 
-function getApiBase(spaceBotUrl?: string): string {
-  return (spaceBotUrl || DEFAULT_SPACEBOT_URL).replace(/\/$/, '');
+/**
+ * POST to SpaceBot's integration API. Throws unless SpaceBot accepted it.
+ *
+ * The token is a Pages secret and not a setting in KV: old Pages builds can
+ * still write that KV, and a changed address there would receive the token.
+ */
+export async function spaceBot(platform: App.Platform | undefined, path: string, body: unknown): Promise<Response> {
+  const env = platform?.env;
+  if (!env?.SPACEBOT_TOKEN) throw new Error('SPACEBOT_TOKEN is not set');
+  const res = await fetch(`${env.SPACEBOT_URL || DEFAULT_SPACEBOT_URL}/api/v1/integrations/${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.SPACEBOT_TOKEN}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000)
+  });
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res;
 }
 
 /**
  * Sync the integration manifest with SpaceBot.
  * Only runs once per isolate lifetime (retries on failure).
  */
-export async function syncManifest(
-  token: string,
-  origin: string,
-  spaceBotUrl?: string
-): Promise<void> {
+async function syncManifest(platform: App.Platform, origin: string): Promise<void> {
   if (hasSynced) return;
   hasSynced = true;
-
-  const apiBase = getApiBase(spaceBotUrl);
-  const manifest = getManifest(origin);
-
   try {
-    const res = await fetch(`${apiBase}/api/v1/integrations/sync`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(manifest)
-    });
-
-    if (res.ok) {
-      const data = (await res.json()) as { guilds_synced?: number; };
-      console.log(
-        `[SpaceBot] Manifest synced — ${data.guilds_synced ?? 0} guild(s)`
-      );
-    } else {
-      console.error(`[SpaceBot] Manifest sync failed: ${res.status}`);
-      hasSynced = false; // retry on next request
-    }
+    const res = await spaceBot(platform, 'sync', getManifest(origin));
+    const data = (await res.json()) as { guilds_synced?: number; };
+    console.log(`[SpaceBot] Manifest synced — ${data.guilds_synced ?? 0} guild(s)`);
   } catch (err) {
-    console.error('[SpaceBot] Manifest sync error:', err);
-    hasSynced = false;
-  }
-}
-
-/**
- * Send a heartbeat to SpaceBot.
- * Internally throttled to one call per HEARTBEAT_INTERVAL_MS.
- */
-export async function sendHeartbeat(
-  token: string,
-  spaceBotUrl?: string
-): Promise<void> {
-  const now = Date.now();
-  if (now - lastHeartbeatAt < HEARTBEAT_INTERVAL_MS) return;
-  lastHeartbeatAt = now;
-
-  const apiBase = getApiBase(spaceBotUrl);
-  const uptime = Math.floor((now - startedAt) / 1000);
-
-  try {
-    const res = await fetch(`${apiBase}/api/v1/integrations/heartbeat`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ version: INTEGRATION_VERSION, uptime })
-    });
-
-    if (!res.ok) {
-      console.error(`[SpaceBot] Heartbeat failed: ${res.status}`);
-      lastHeartbeatAt = 0; // allow immediate retry
-    }
-  } catch (err) {
-    console.error('[SpaceBot] Heartbeat error:', err);
-    lastHeartbeatAt = 0;
+    console.error('[SpaceBot] Manifest sync:', err);
+    hasSynced = false; // retry on the next heartbeat
   }
 }
 
@@ -175,69 +137,29 @@ export async function sendHeartbeat(
 // Hook integration
 // ---------------------------------------------------------------------------
 
-/** Whether a KV settings load is already in-flight this tick. */
-let kvLoadPromise: Promise<void> | null = null;
-
 /**
- * Called from `hooks.server.ts` on every incoming request.
- *
- * Reads SpaceBot settings from KV (`settings:global`), then fires
- * manifest sync (once per isolate) and heartbeat (every 2 min)
- * without blocking the request. Uses `waitUntil` on Cloudflare to
- * keep the isolate alive, or falls back to fire-and-forget in local dev.
+ * Called from `hooks.server.ts` on every incoming request. Every 2 minutes per
+ * isolate it sends the manifest (once), a heartbeat and the top 10, behind the
+ * request. Does nothing without a token.
  */
 export function tickSpaceBot(
   platform: App.Platform | undefined,
-  origin: string,
+  url: URL,
   waitUntil?: (promise: Promise<unknown>) => void
 ): void {
-  // Avoid duplicate KV reads within the same tick
-  if (kvLoadPromise) return;
+  // A pages.dev address is one build, maybe an old one. Only the site speaks for the game.
+  if (!platform?.env?.SPACEBOT_TOKEN || url.hostname.endsWith('.pages.dev')) return;
+  const now = Date.now();
+  if (now - lastTickAt < HEARTBEAT_INTERVAL_MS) return;
+  lastTickAt = now;
 
-  const fire = (p: Promise<void>) => {
-    if (waitUntil) {
-      waitUntil(p);
-    } else {
-      p.catch(() => { });
-    }
-  };
-
-  kvLoadPromise = (async () => {
-    try {
-      const settings = await loadSpaceBotSettings(platform);
-      if (!settings.spacebot_token) return;
-
-      await syncManifest(settings.spacebot_token, origin, settings.spacebot_url || undefined);
-      await sendHeartbeat(settings.spacebot_token, settings.spacebot_url || undefined);
-    } finally {
-      kvLoadPromise = null;
-    }
+  const work = (async () => {
+    await syncManifest(platform, url.origin);
+    const uptime = Math.floor((now - startedAt) / 1000);
+    await spaceBot(platform, 'heartbeat', { version: INTEGRATION_VERSION, uptime }).catch((err) =>
+      console.error('[SpaceBot] Heartbeat:', err)
+    );
+    await syncTop(platform);
   })();
-
-  fire(kvLoadPromise);
-}
-
-// ---------------------------------------------------------------------------
-// KV settings reader (avoids circular import with the settings route)
-// ---------------------------------------------------------------------------
-
-const SETTINGS_KEY = 'settings:global';
-
-interface SpaceBotSettings {
-  spacebot_token: string;
-  spacebot_url: string;
-}
-
-async function loadSpaceBotSettings(
-  platform: App.Platform | undefined
-): Promise<SpaceBotSettings> {
-  const fallback: SpaceBotSettings = { spacebot_token: '', spacebot_url: '' };
-  if (!platform?.env?.GAME_DATA) return fallback;
-  try {
-    const raw = await platform.env.GAME_DATA.get(SETTINGS_KEY);
-    if (!raw) return fallback;
-    return { ...fallback, ...JSON.parse(raw) };
-  } catch {
-    return fallback;
-  }
+  waitUntil?.(work);
 }

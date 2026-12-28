@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { awardFragment, TOTAL_FRAGMENTS } from '$lib/game/fragments';
+import { syncPlayer } from '$lib/server/discordRoles';
 import { loadFragments, saveFragments } from '$lib/server/fragmentStore';
 
 /** POST /api/secrets/unlock — one piece of the puzzle for one finished game */
@@ -24,6 +25,7 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
     const before = await loadFragments(kv, locals.user.id);
     const { collection, fragment } = awardFragment(before, locals.user.id, sessionId, new Date());
     if (collection !== before) await saveFragments(kv, locals.user.id, collection);
+    platform?.context?.waitUntil(syncPlayer(platform, locals.user.id, true));
     return json({
       success: true,
       alreadyComplete: !fragment,

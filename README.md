@@ -39,6 +39,16 @@ npm run dev
 - The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
   `npm run build:dafny`.
 
+## Discord roles
+
+- `src/lib/server/discordRoles.ts` gives roles in the Discord server through SpaceBot:
+  Player (a signed-in player starts a game), Winner (finishes one) and Top 10
+  (first ten places on the leaderboard; lost when they drop out).
+- `SPACEBOT_TOKEN` is a secret on the Pages project. Without it nothing is sent.
+  Never keep it in KV: old Pages builds can write there.
+- SpaceBot must have an official guild set for `starspace-game`, with the
+  integration enabled in it. It needs Manage Roles.
+
 ## Deployment to Cloudflare Pages
 
 1. Create a new GitHub repository and push this code

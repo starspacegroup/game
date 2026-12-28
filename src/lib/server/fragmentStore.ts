@@ -33,3 +33,14 @@ export async function loadFragments(kv: Store = devStore, userId: string): Promi
 export async function saveFragments(kv: Store = devStore, userId: string, collection: FragmentCollection): Promise<void> {
 	await kv.put(keyOf(userId), JSON.stringify(collection));
 }
+
+/**
+ * Whether a player has beaten the game. Only a finished game writes the one set.
+ * Before that a piece came per wave, so six solo pieces are all six waves.
+ */
+export async function hasFinishedAGame(kv: Store, userId: string): Promise<boolean> {
+	const key = keyOf(userId);
+	if (await kv.get(key)) return true;
+	const solo = await kv.get(`${key}:solo`);
+	return solo !== null && (JSON.parse(solo) as FragmentCollection).fragments.length >= 6;
+}
