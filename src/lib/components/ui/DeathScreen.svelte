@@ -192,7 +192,7 @@
 					<!-- Player final scores -->
 					<div class="end-scoreboard">
 						<div class="end-section-title">FINAL SCORES</div>
-						{#each endData.players.sort((a, b) => b.score - a.score) as player, i (player.id)}
+						{#each [...endData.players].sort((a, b) => b.score - a.score) as player, i (player.id)}
 							<div class="end-player-row">
 								<span class="end-rank">#{i + 1}</span>
 								<span class="end-player-name">{player.username}</span>
@@ -317,7 +317,7 @@
 									</div>
 									<div class="stat-box">
 										<span class="stat-label">PUZZLE</span>
-										<span class="stat-value">{Math.round(stats.puzzleProgress * 100)}%</span>
+										<span class="stat-value">{Math.round(stats.puzzleProgress)}%</span>
 									</div>
 								</div>
 
