@@ -90,7 +90,8 @@ class GameStore {
 	 * pointer a player wandered and the wave never advanced.
 	 */
 	/** Sound muted (mirrors sfx; M toggles). */
-	muted = $state(typeof localStorage !== 'undefined' && localStorage.getItem('starspace_muted') === '1');
+	// Ask for window: Node 25 has a `localStorage` on the server with no working methods.
+	muted = $state(typeof window !== 'undefined' && localStorage.getItem('starspace_muted') === '1');
 	nodeGuide = $state<{ angle: number; dist: number; } | null>(null);
 	showChat = $state(false);
 	messages = $state<{ sender: string; text: string; time: number; }[]>([]);
