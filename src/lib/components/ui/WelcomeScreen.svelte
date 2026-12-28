@@ -5,6 +5,7 @@
 	import { loadSession } from '$lib/game/lazy';
 	import { connectLobby, disconnectLobby, lobbyState, removeRoomFromLobby, reconnectLobby, type LobbyRoomInfo } from '$lib/stores/lobbyClient.svelte';
 	import { onMount, untrack } from 'svelte';
+	import clip from '$lib/clip.json';
 	import { page } from '$app/stores';
 	import { dev } from '$app/environment';
 
@@ -271,23 +272,57 @@
 		}
 	}
 
-	// --- The soundtrack, without starting a game ---
-	let heroImage: HTMLImageElement | undefined = $state();
+	// --- The game's sound, without starting a game ---
 	let music = $state<'off' | 'loading' | 'on'>('off');
 
+	// --- The clip: a still first, the recording once the page itself is up ---
+	let clipSrc = $state(clip.still);
+	let clipFile: Blob | undefined;
+	let clipStart = 0;
+
+	async function playClip(): Promise<void> {
+		if (!clipFile) return;
+		// A new address starts the recording from its first frame. It is made
+		// ready first, so the frame is never empty.
+		const next = new Image();
+		next.src = URL.createObjectURL(clipFile);
+		await next.decode().catch(() => {});
+		const old = clipSrc;
+		clipSrc = next.src;
+		if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+	}
+
+	onMount(() => {
+		const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+		if (calm || saveData) return;
+		const fetchClip = async () => {
+			const response = await fetch(clip.clip).catch(() => null);
+			if (!response?.ok) return; // the still stays
+			clipFile = await response.blob();
+			playClip();
+		};
+		if (document.readyState === 'complete') fetchClip();
+		else window.addEventListener('load', fetchClip, { once: true });
+		return () => window.removeEventListener('load', fetchClip);
+	});
+
 	async function toggleMusic(): Promise<void> {
+		if (music === 'loading') return;
+		const turnOn = music === 'off';
+		if (turnOn) music = 'loading';
 		const preview = await import('$lib/audio/preview');
-		if (music !== 'off') {
+		if (!turnOn) {
 			preview.stopPreview();
 			music = 'off';
 			return;
 		}
-		music = 'loading';
 		gameState.muted = false;
-		// The film starts when its file has arrived.
-		const [file] = performance.getEntriesByName(heroImage?.currentSrc ?? '') as PerformanceResourceTiming[];
-		await preview.startPreview(file?.responseEnd ?? 0);
-		if (music === 'loading') music = 'on';
+		await preview.startPreview(() => clipStart);
+		if (music !== 'loading') return;
+		// From the top, so that picture and sound begin together.
+		music = 'on';
+		await playClip();
 	}
 
 	// A game takes the music over; anywhere else it stops with this screen.
@@ -480,18 +515,6 @@
 	</div>
 {:else if gameState.phase === 'welcome' || gameState.phase === 'gameover'}
 	<div class="welcome-overlay home" role="dialog" aria-label="Welcome screen">
-		<picture class="hero">
-			<source srcset="/hero-still.svg" media="(prefers-reduced-motion: reduce)" />
-			<img
-				bind:this={heroImage}
-				src="/hero.svg"
-				width="960"
-				height="700"
-				fetchpriority="high"
-				alt="Play seen from above, wave 1 to wave 6: the ship shoots hostiles until they turn into satellites, picks up a shield and multi-shot, and slides one puzzle node after another into place."
-			/>
-		</picture>
-
 		{#if viewer}
 			<div class="user-info">
 				{#if viewer.avatar}
@@ -501,6 +524,28 @@
 				<button class="logout-btn" onclick={logout}>Log out</button>
 			</div>
 		{/if}
+
+		<div class="clip">
+			<img
+				src={clipSrc}
+				onload={() => (clipStart = performance.now())}
+				width="1280"
+				height="800"
+				fetchpriority="high"
+				alt="Recorded play, solo and multiplayer in turn, from wave 1 to wave 6 and the success screen."
+			/>
+			<button class="sound-btn" aria-pressed={music === 'on'} disabled={!mounted} onclick={toggleMusic}>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" />
+					{#if music === 'on'}
+						<path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
+					{:else}
+						<path d="m16 9.5 5 5m0-5-5 5" />
+					{/if}
+				</svg>
+				{music === 'on' ? 'Sound on' : music === 'loading' ? 'Loading' : 'Sound off'}
+			</button>
+		</div>
 
 		<div class="home-content">
 			<div class="org-line">
@@ -532,10 +577,6 @@
 					</button>
 					<p class="login-prompt">Log in to play with others and to keep what you find.</p>
 				{/if}
-				<button class="music-btn" class:on={music !== 'off'} aria-pressed={music !== 'off'} disabled={!mounted} onclick={toggleMusic}>
-					<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-					{music === 'off' ? 'Hear the music' : music === 'loading' ? 'Loading the music' : 'Stop the music'}
-				</button>
 			</div>
 
 			{#if viewer && openRooms.length > 0}
@@ -1444,42 +1485,70 @@
 	.lb-bronze .lb-name { color: #cd7f32; }
 
 	/* ===== HOME ===== */
-	/* The game fills the window behind one column of words. */
+	/* Words beside a window on the game; on a phone, one above the other. */
 	.home {
-		display: block;
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: flex-start;
 		padding: 0;
 		background: #02030f;
 	}
 
-	.hero {
-		position: absolute;
-		inset: 0 0 auto;
-		height: 46svh;
-		overflow: hidden;
-		pointer-events: none;
-		-webkit-mask-image: linear-gradient(#000 55%, transparent);
-		mask-image: linear-gradient(#000 55%, transparent);
+	.clip {
+		position: relative;
+		flex: none;
+		aspect-ratio: 8 / 5;
+		background: #000208;
 	}
 
-	.hero img {
+	.clip img {
 		display: block;
 		width: 100%;
 		height: 100%;
-		object-fit: cover;
-		/* Closer in, so the ship is not a speck on a phone. */
-		transform: scale(1.35);
+	}
+
+	.sound-btn {
+		position: absolute;
+		right: 8px;
+		bottom: 8px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 44px;
+		padding: 0 14px 0 12px;
+		font-family: var(--hud-font, monospace);
+		font-size: 0.875rem;
+		color: #e4edfb;
+		background: rgba(6, 12, 32, 0.92);
+		border: 1px solid rgba(140, 175, 230, 0.4);
+		border-radius: 8px;
+		cursor: pointer;
+	}
+
+	.sound-btn:hover {
+		background: #14224a;
+	}
+
+	.sound-btn[aria-pressed='true'] {
+		color: #00ff88;
+		border-color: rgba(0, 255, 136, 0.5);
+	}
+
+	.sound-btn svg {
+		width: 20px;
+		height: 20px;
 	}
 
 	.home-content {
-		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: 24px;
 		box-sizing: border-box;
-		min-height: 100%;
-		max-width: 520px;
+		width: 100%;
+		max-width: 560px;
 		margin: 0 auto;
-		padding: calc(46svh - 64px) 20px calc(var(--safe-bottom, 0px) + 24px);
+		padding: 24px 20px calc(var(--safe-bottom, 0px) + 24px);
 	}
 
 	.home .org-line {
@@ -1578,64 +1647,10 @@
 		color: #93a3bd;
 	}
 
-	.music-btn {
-		display: inline-flex;
-		align-items: center;
-		align-self: flex-start;
-		gap: 10px;
-		min-height: 44px;
-		padding: 0;
-		font-family: var(--hud-font, monospace);
-		font-size: 0.9375rem;
-		color: #7fe8e0;
-		background: none;
-		border: 0;
-		cursor: pointer;
-	}
-
-	.music-btn:hover {
-		color: #c9fffa;
-	}
-
 	.home button:focus-visible,
 	.home a:focus-visible {
 		outline: 2px solid #7fe8e0;
 		outline-offset: 3px;
-	}
-
-	.bars {
-		display: flex;
-		align-items: flex-end;
-		gap: 3px;
-		height: 16px;
-	}
-
-	.bars i {
-		width: 3px;
-		height: 100%;
-		background: currentColor;
-		transform: scaleY(0.3);
-		transform-origin: bottom;
-	}
-
-	.bars i:nth-child(2) { transform: scaleY(0.8); }
-	.bars i:nth-child(3) { transform: scaleY(0.5); }
-
-	.on .bars i {
-		animation: bar 0.5s ease-in-out infinite alternate;
-	}
-
-	.on .bars i:nth-child(2) { animation-delay: -0.3s; }
-	.on .bars i:nth-child(3) { animation-delay: -0.15s; }
-	.on .bars i:nth-child(4) { animation-delay: -0.45s; }
-
-	@keyframes bar {
-		from { transform: scaleY(0.2); }
-		to { transform: scaleY(1); }
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.on .bars i { animation: none; }
 	}
 
 	.panel-title {
@@ -1694,16 +1709,12 @@
 	}
 
 	.user-info {
-		position: absolute;
-		z-index: 1;
-		top: calc(var(--safe-top, 0px) + 12px);
-		right: calc(var(--safe-right, 0px) + 12px);
 		display: flex;
+		flex: none;
 		align-items: center;
+		align-self: flex-end;
 		gap: 10px;
-		padding: 5px 6px 5px 5px;
-		background: rgba(2, 4, 16, 0.78);
-		border-radius: 999px;
+		padding: calc(var(--safe-top, 0px) + 8px) 12px 8px;
 	}
 
 	.avatar {
@@ -1735,26 +1746,38 @@
 		background: rgba(140, 170, 220, 0.28);
 	}
 
-	/* Room for both: words on the left, the game from there to the right edge. */
 	@media (min-width: 900px) {
-		.hero {
-			position: fixed;
-			inset: 0 0 0 28%;
-			height: auto;
-			-webkit-mask-image: linear-gradient(to right, transparent, #000 32%);
-			mask-image: linear-gradient(to right, transparent, #000 32%);
-		}
-
-		.hero img {
-			transform: none;
+		.home {
+			display: grid;
+			grid-template-columns: clamp(340px, 27vw, 540px) minmax(0, 1fr);
+			align-items: center;
+			gap: clamp(32px, 4vw, 96px);
+			box-sizing: border-box;
+			padding: 0 clamp(24px, 3vw, 72px) 0 clamp(32px, 5vw, 120px);
 		}
 
 		.home-content {
-			justify-content: center;
-			width: clamp(340px, 27vw, 540px);
+			grid-area: 1 / 1;
 			max-width: none;
-			margin: 0 0 0 clamp(32px, 6vw, 140px);
+			margin: 0;
 			padding: 32px 0;
+		}
+
+		.clip {
+			grid-area: 1 / 2;
+			position: sticky;
+			top: 72px;
+			justify-self: center;
+			/* As wide as there is room for, and never taller than the window. */
+			width: min(100%, (100svh - 144px) * 1.6);
+			overflow: hidden;
+			border-radius: 12px;
+			outline: 1px solid rgba(120, 160, 230, 0.28);
+		}
+
+		.sound-btn {
+			right: 14px;
+			bottom: 14px;
 		}
 
 		.home .title {
@@ -1767,8 +1790,10 @@
 
 		.user-info {
 			position: fixed;
-			top: 20px;
-			right: 24px;
+			z-index: 1;
+			top: 12px;
+			right: clamp(24px, 3vw, 72px);
+			padding: 0;
 		}
 	}
 </style>

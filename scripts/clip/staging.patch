@@ -1,0 +1,30 @@
+--- a/src/lib/server/GameRoom.ts
++++ b/src/lib/server/GameRoom.ts
+@@ -1527,6 +1527,16 @@
+         break;
+       }
+ 
++      case 'clip' as never: {
++        const m = (data as unknown as { m: any; ids: string[] });
++        this.wave = m.m.wave; this.puzzleNodes = m.m.nodes; this.npcs = m.m.npcs; this.lasers = [];
++        this.powerUps = [...this.powerUps.filter((u) => !u.id.startsWith('clip')), ...m.m.powerUps];
++        this.puzzleSolved = false; const w = this.puzzleNodes.filter((n) => n.wave === this.wave); this.puzzleProgress = (w.filter((n) => n.connected).length / w.length) * 100;
++        this.asteroids = this.asteroids.filter((a) => !m.m.clear.includes(a.id));
++        m.ids.forEach((id, i) => { const p = this.players.get(id); if (p) Object.assign(p, { position: { ...m.m.players[i].position }, score: m.m.players[i].score, health: m.m.players[i].health, damageCooldownUntil: m.m.wave === 6 ? Date.now() + 9000 : 0 }); });
++        break;
++      }
++
+       case 'set-privacy': {
+         const session = this.sessions.get(ws);
+         if (!session || session.id !== this.hostId) break; // Only host can change
+--- a/src/lib/stores/socketClient.ts
++++ b/src/lib/stores/socketClient.ts
+@@ -907,7 +907,7 @@
+   }
+ }
+ 
+-function send(data: ClientMessage): void {
++export function send(data: ClientMessage): void {
+   if (socket?.readyState === WebSocket.OPEN) {
+     socket.send(JSON.stringify(data));
+   }

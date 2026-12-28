@@ -5,3 +5,6 @@
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 /manifest.json
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+# The home page clip; its name changes with its content.
+/gameplay*
+  Cache-Control: public, max-age=31536000, immutable
