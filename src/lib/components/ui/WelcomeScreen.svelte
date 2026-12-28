@@ -4,7 +4,7 @@
 	import logoUrl from '$lib/assets/logo.png';
 	import { loadSession } from '$lib/game/lazy';
 	import { connectLobby, disconnectLobby, lobbyState, removeRoomFromLobby, reconnectLobby, type LobbyRoomInfo } from '$lib/stores/lobbyClient.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { dev } from '$app/environment';
 
@@ -37,6 +37,8 @@
 		const user = $page.data.user;
 		return user ? { name: user.username, avatar: avatarUrlFor(user.id, user.avatar) } : null;
 	});
+
+	const openRooms = $derived(lobbyState.rooms.filter((r) => r.playerCount > 0));
 
 	onMount(() => {
 		// The page is rendered on the server with the current session, so that is
@@ -269,6 +271,33 @@
 		}
 	}
 
+	// --- The soundtrack, without starting a game ---
+	let heroImage: HTMLImageElement | undefined = $state();
+	let music = $state<'off' | 'loading' | 'on'>('off');
+
+	async function toggleMusic(): Promise<void> {
+		const preview = await import('$lib/audio/preview');
+		if (music !== 'off') {
+			preview.stopPreview();
+			music = 'off';
+			return;
+		}
+		music = 'loading';
+		gameState.muted = false;
+		// The film starts when its file has arrived.
+		const [file] = performance.getEntriesByName(heroImage?.currentSrc ?? '') as PerformanceResourceTiming[];
+		await preview.startPreview(file?.responseEnd ?? 0);
+		if (music === 'loading') music = 'on';
+	}
+
+	// A game takes the music over; anywhere else it stops with this screen.
+	$effect(() => {
+		const phase = gameState.phase;
+		if (phase === 'welcome' || phase === 'gameover' || untrack(() => music) === 'off') return;
+		music = 'off';
+		import('$lib/audio/preview').then((preview) => preview.stopPreview(phase === 'playing'));
+	});
+
 	function requestFullscreen(): void {
 		if (gameState.isMobile && !document.fullscreenElement) {
 			document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
@@ -450,103 +479,97 @@
 		</div>
 	</div>
 {:else if gameState.phase === 'welcome' || gameState.phase === 'gameover'}
-	<div class="welcome-overlay" role="dialog" aria-label="Welcome screen">
-		<div class="welcome-content">
-			<div class="masthead">
+	<div class="welcome-overlay home" role="dialog" aria-label="Welcome screen">
+		<picture class="hero">
+			<source srcset="/hero-still.svg" media="(prefers-reduced-motion: reduce)" />
+			<img
+				bind:this={heroImage}
+				src="/hero.svg"
+				width="960"
+				height="700"
+				fetchpriority="high"
+				alt="Play seen from above, wave 1 to wave 6: the ship shoots hostiles until they turn into satellites, picks up a shield and multi-shot, and slides one puzzle node after another into place."
+			/>
+		</picture>
+
+		{#if viewer}
+			<div class="user-info">
+				{#if viewer.avatar}
+					<img src={viewer.avatar} alt="" class="avatar" />
+				{/if}
+				<span class="username">{viewer.name}</span>
+				<button class="logout-btn" onclick={logout}>Log out</button>
+			</div>
+		{/if}
+
+		<div class="home-content">
 			<div class="org-line">
 				<img src={logoUrl} alt="*Space logo" class="org-logo" />
 				<span class="org-name">*SPACE</span>
 			</div>
-			<h1 class="title">
-				<span class="title-game">GAME</span>
-			</h1>
+			<h1 class="title"><span class="title-game">GAME</span></h1>
+			<p class="lede">
+				Fly a ship across a sphere with no edges. Convert hostile ships into allied satellites, collect
+				power&#8209;ups, survive.
+			</p>
+
+			{#if lobbyJoinError}
+				<div class="lobby-error" role="alert">{lobbyJoinError}</div>
+			{/if}
+
+			<div class="actions">
+				<button class="start-btn solo-btn" disabled={!mounted} onclick={() => startGame('solo')}>PLAY SOLO</button>
+				{#if viewer}
+					<button class="start-btn multiplayer-btn" onclick={createMultiplayerRoom} disabled={!mounted || creatingRoom}>
+						{creatingRoom ? 'CREATING...' : 'CREATE MULTIPLAYER ROOM'}
+					</button>
+				{:else}
+					<button class="discord-btn" onclick={loginWithDiscord}>
+						<svg class="discord-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+							<path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
+						</svg>
+						Log in with Discord
+					</button>
+					<p class="login-prompt">Log in to play with others and to keep what you find.</p>
+				{/if}
+				<button class="music-btn" class:on={music !== 'off'} aria-pressed={music !== 'off'} disabled={!mounted} onclick={toggleMusic}>
+					<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+					{music === 'off' ? 'Hear the music' : music === 'loading' ? 'Loading the music' : 'Stop the music'}
+				</button>
 			</div>
 
-			<picture class="hero">
-				<source srcset="/hero-still.svg" media="(prefers-reduced-motion: reduce)" />
-				<img
-					src="/hero.svg"
-					width="600"
-					height="460"
-					fetchpriority="high"
-					alt="Play seen from above: the ship shoots hostiles until they turn into satellites, picks up a shield and multi-shot, and holds a puzzle node while it slides into place."
-				/>
-			</picture>
-
-			<div class="play">
-
-			{#if viewer}
-				<div class="user-info">
-					{#if viewer.avatar}
-						<img src={viewer.avatar} alt="avatar" class="avatar" />
-					{/if}
-					<span class="username">{viewer.name}</span>
-					<button class="logout-btn" onclick={logout}>Logout</button>
-				</div>
-
-				<div class="rooms-section">
-						<h3 class="rooms-header"><span class="live-dot" class:connected={lobbyState.connected}></span> ACTIVE GAMES</h3>
-						{#if lobbyState.rooms.filter(r => r.playerCount > 0).length > 0}
-							<div class="rooms-list">
-								{#each lobbyState.rooms.filter(r => r.playerCount > 0) as room (room.id)}
-									<div class="room-row">
-										<button class="room-btn" onclick={() => joinRoom(room.id)}>
-											<span class="room-name">{room.name}</span>
-											<span class="room-info">
-												<span class="room-players">{room.playerCount} player{room.playerCount !== 1 ? 's' : ''}</span>
-												{#if room.wave && room.wave > 1}
-													<span class="room-wave">Wave {room.wave}</span>
-												{/if}
-											</span>
-										</button>
-										{#if authState.isSuperAdmin || room.createdBy === authState.username}
-											<button
-												class="room-delete-btn"
-												onclick={(e) => deleteRoom(room.id, e)}
-												disabled={deletingRoomId === room.id}
-												title="Delete room"
-											>
-												{deletingRoomId === room.id ? '...' : 'X'}
-											</button>
-										{/if}
-									</div>
-								{/each}
-							</div>
-						{:else if !lobbyState.connected}
-							<div class="rooms-loading">Connecting...</div>
-						{:else}
-							<div class="rooms-empty">No active games — create one!</div>
-						{/if}
+			{#if viewer && openRooms.length > 0}
+				<section class="panel">
+					<h2 class="panel-title"><span class="live-dot" class:connected={lobbyState.connected}></span> ACTIVE GAMES</h2>
+					<div class="rooms-list">
+					{#each openRooms as room (room.id)}
+						<div class="room-row">
+							<button class="room-btn" onclick={() => joinRoom(room.id)}>
+								<span class="room-name">{room.name}</span>
+								<span class="room-info">
+									<span class="room-players">{room.playerCount} player{room.playerCount !== 1 ? 's' : ''}</span>
+									{#if room.wave && room.wave > 1}
+										<span class="room-wave">Wave {room.wave}</span>
+									{/if}
+								</span>
+							</button>
+							{#if authState.isSuperAdmin || room.createdBy === authState.username}
+								<button
+									class="room-delete-btn"
+									onclick={(e) => deleteRoom(room.id, e)}
+									disabled={deletingRoomId === room.id}
+									title="Delete room"
+								>
+									{deletingRoomId === room.id ? '...' : 'X'}
+								</button>
+							{/if}
+						</div>
+					{/each}
 					</div>
+				</section>
+			{/if}
 
-				<div class="game-modes">
-					{#if lobbyJoinError}
-						<div class="lobby-error">{lobbyJoinError}</div>
-					{/if}
-					<button class="start-btn multiplayer-btn" onclick={createMultiplayerRoom} disabled={!mounted || creatingRoom}>
-						{creatingRoom ? 'CREATING...' : 'CREATE NEW MULTIPLAYER ROOM'}
-					</button>
-					<span class="mode-separator" aria-hidden="true">-or-</span>
-
-					<button class="start-btn solo-btn" disabled={!mounted} onclick={() => startGame('solo')}>
-						PLAY SOLO
-					</button>
-				</div>
-			{:else}
-				<div class="game-modes">
-					<button class="start-btn solo-btn" disabled={!mounted} onclick={() => startGame('solo')}>
-						PLAY SOLO
-					</button>
-				</div>
-
-				<p class="login-prompt">Login with Discord to play with others and to keep what you find</p>
-				<button class="discord-btn" onclick={loginWithDiscord}>
-					<svg class="discord-icon" viewBox="0 0 24 24" fill="currentColor">
-						<path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/>
-					</svg>
-					Login with Discord
-				</button>
-
+			{#if !viewer}
 				{#if dev}
 					<div class="dev-login">
 						<h3 class="dev-login-header">DEV LOGIN — not available in production</h3>
@@ -573,15 +596,12 @@
 				{/if}
 			{/if}
 
-	
-
-			</div>
-
-			<div class="about">
-			<!-- Leaderboard preview (visible to all, logged in or not) -->
 			{#if topScores.length > 0}
-				<div class="rooms-section leaderboard-preview-section">
-					<h3 class="rooms-header leaderboard-preview-header">TOP SOLO SCORES</h3>
+				<section class="panel">
+					<h2 class="panel-title">
+						TOP SOLO SCORES
+						<a href="/leaderboard" class="leaderboard-view-all">VIEW ALL</a>
+					</h2>
 					<div class="leaderboard-preview-list">
 						{#each topScores as entry, i (entry.userId + '-' + i)}
 							{@const rank = i + 1}
@@ -593,43 +613,10 @@
 							</div>
 						{/each}
 					</div>
-					<a href="/leaderboard" class="leaderboard-view-all">VIEW FULL LEADERBOARD →</a>
-				</div>
+				</section>
 			{/if}
 
-			<p class="lore">
-				Navigate the sphere. Convert the hostile. Decode the hidden pattern.
-				<br />
-				Alone or together — the puzzle awaits.
-			</p>
-
-			<ul class="features" aria-label="Game features">
-				<li class="feature">
-					<span class="feature-icon" aria-hidden="true">&#9733;</span>
-					<span>Convert hostile ships into allied satellites</span>
-				</li>
-				<li class="feature">
-					<span class="feature-icon" aria-hidden="true">&#9830;</span>
-					<span>Solve the hidden puzzle — align nodes into a perfect structure</span>
-				</li>
-				<li class="feature">
-					<span class="feature-icon" aria-hidden="true">&#9824;</span>
-					<span>Collect power-ups: shields, speed boost, multi-shot</span>
-				</li>
-				<li class="feature">
-					<span class="feature-icon" aria-hidden="true">&#9679;</span>
-					<span>Explore a seamless sphere world</span>
-				</li>
-				<li class="feature">
-					<span class="feature-icon" aria-hidden="true">&#9672;</span>
-					<span>Collaborate in real-time multiplayer</span>
-				</li>
-			</ul>
-
-			<div class="footer">
-				<a href="https://starspace.group" target="_blank" rel="noopener noreferrer" class="footer-link">starspace.group</a>
-			</div>
-			</div>
+			<a href="https://starspace.group" target="_blank" rel="noopener noreferrer" class="footer-link">starspace.group</a>
 		</div>
 	</div>
 {/if}
@@ -684,22 +671,6 @@
 		filter: drop-shadow(0 0 20px rgba(0, 255, 136, 0.4));
 	}
 
-	.hero {
-		display: block;
-		margin: 0 auto var(--spacing-lg, 16px);
-		max-width: 600px;
-	}
-
-	.hero img {
-		display: block;
-		width: 100%;
-		/* The play button stays on the first screen of a short window. */
-		max-height: 46vh;
-		border-radius: 14px;
-		height: auto;
-		object-fit: contain;
-	}
-
 	.org-line {
 		display: flex;
 		align-items: center;
@@ -726,92 +697,7 @@
 		letter-spacing: 3px;
 	}
 
-	.user-info {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: var(--spacing-sm, 8px);
-		margin-bottom: var(--spacing-md, 12px);
-		flex-wrap: wrap;
-	}
-
-	.avatar {
-		width: 36px;
-		height: 36px;
-		border-radius: 50%;
-		border: 2px solid #4488ff;
-	}
-
-	.username {
-		font-family: var(--hud-font, monospace);
-		color: #00ff88;
-		font-size: var(--font-md, 1rem);
-	}
-
-	.logout-btn {
-		font-family: var(--hud-font, monospace);
-		font-size: var(--font-xs, 0.75rem);
-		/* Ensure minimum touch target */
-		min-height: var(--touch-target-min, 44px);
-		min-width: var(--touch-target-min, 44px);
-		padding: var(--spacing-sm, 8px) var(--spacing-md, 12px);
-		background: transparent;
-		border: 1px solid #8899aa;
-		color: #8899aa;
-		border-radius: 4px;
-		cursor: pointer;
-		transition: all 0.2s;
-		-webkit-tap-highlight-color: transparent;
-	}
-
-	.logout-btn:hover,
-	.logout-btn:active {
-		border-color: #ff4444;
-		color: #ff4444;
-	}
-
-	.login-prompt {
-		font-size: var(--font-md, 1rem);
-		color: #aabbcc;
-		margin-bottom: var(--spacing-md, 12px);
-	}
-
 	/* Discord button - touch-friendly */
-	.discord-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: var(--spacing-sm, 8px);
-		/* Touch-friendly sizing */
-		min-height: var(--touch-target-comfortable, 48px);
-		padding: var(--spacing-md, 12px) var(--spacing-lg, 16px);
-		font-family: var(--hud-font, monospace);
-		font-size: var(--font-md, 1rem);
-		letter-spacing: 1px;
-		color: #fff;
-		background: #5865F2;
-		border: none;
-		border-radius: 8px;
-		cursor: pointer;
-		transition: all 0.2s;
-		box-shadow: 0 0 20px rgba(88, 101, 242, 0.3);
-		margin-bottom: var(--spacing-lg, 16px);
-		-webkit-tap-highlight-color: transparent;
-		width: 100%;
-		max-width: 320px;
-	}
-
-	.discord-btn:hover,
-	.discord-btn:active {
-		transform: scale(1.02);
-		box-shadow: 0 0 30px rgba(88, 101, 242, 0.5);
-	}
-
-	.discord-icon {
-		width: 20px;
-		height: 20px;
-		flex-shrink: 0;
-	}
 
 	/* Dev-only virtual login — deliberately looks like scaffolding, not UI */
 	.dev-login {
@@ -900,15 +786,6 @@
 		color: #ff6b6b;
 	}
 
-	.lore {
-		font-size: var(--font-sm, 0.875rem);
-		color: #aabbcc;
-		line-height: 1.6;
-		margin-bottom: var(--spacing-lg, 16px);
-		font-style: italic;
-		padding: 0 var(--spacing-sm, 8px);
-	}
-
 	/* Start button - touch-friendly */
 	.start-btn {
 		display: inline-block;
@@ -944,31 +821,6 @@
 	}
 
 	/* Game modes container */
-	.game-modes {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: var(--spacing-md, 12px);
-		margin-bottom: var(--spacing-md, 12px);
-	}
-
-	.game-modes .start-btn {
-		margin-bottom: 0;
-	}
-
-	.mode-separator {
-		display: block;
-		font-family: var(--hud-font, monospace);
-		font-size: var(--font-xs, 0.75rem);
-		letter-spacing: 2px;
-		text-transform: uppercase;
-		color: #8899bb;
-		opacity: 0.9;
-	}
-
-	.solo-btn {
-		background: linear-gradient(135deg, #00ff88, #44ffaa);
-	}
 
 	.multiplayer-btn {
 		background: linear-gradient(135deg, #4488ff, #66aaff);
@@ -980,23 +832,7 @@
 		box-shadow: 0 0 40px rgba(68, 136, 255, 0.5);
 	}
 
-
-
 	/* Rooms section */
-	.rooms-section {
-		width: 100%;
-		max-width: 360px;
-		margin: 0 auto var(--spacing-lg, 16px);
-	}
-
-	.rooms-header {
-		font-family: var(--hud-font, monospace);
-		font-size: var(--font-xs, 0.75rem);
-		color: #8899bb;
-		letter-spacing: 2px;
-		margin: 0 0 var(--spacing-sm, 8px) 0;
-		text-align: center;
-	}
 
 	.rooms-list {
 		display: flex;
@@ -1087,15 +923,6 @@
 		color: #ff8844;
 	}
 
-	.rooms-loading,
-	.rooms-empty {
-		font-family: var(--hud-font, monospace);
-		font-size: var(--font-sm, 0.875rem);
-		color: #8899aa;
-		text-align: center;
-		padding: var(--spacing-sm, 8px) 0;
-	}
-
 	.live-dot {
 		display: inline-block;
 		width: 6px;
@@ -1116,35 +943,6 @@
 	@keyframes pulse-dot {
 		0%, 100% { opacity: 1; }
 		50% { opacity: 0.3; }
-	}
-
-	.features {
-		display: flex;
-		flex-direction: column;
-		gap: var(--spacing-sm, 8px);
-		margin-bottom: var(--spacing-lg, 16px);
-		list-style: none;
-		padding: 0;
-		margin-top: 0;
-	}
-
-	.feature {
-		font-size: var(--font-sm, 0.875rem);
-		color: #99aabb;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: var(--spacing-sm, 8px);
-		line-height: 1.4;
-	}
-
-	.feature-icon {
-		color: #5599ff;
-		flex-shrink: 0;
-	}
-
-	.footer {
-		margin-top: var(--spacing-lg, 16px);
 	}
 
 	.footer-link {
@@ -1171,7 +969,6 @@
 			letter-spacing: 4px;
 		}
 
-		.discord-btn,
 		.start-btn {
 			max-width: 340px;
 		}
@@ -1201,23 +998,6 @@
 			height: 28px;
 		}
 
-		.avatar {
-			width: 44px;
-			height: 44px;
-		}
-
-		.discord-btn {
-			padding: 14px 28px;
-			font-size: 1.05rem;
-			letter-spacing: 2px;
-			max-width: 360px;
-		}
-
-		.discord-icon {
-			width: 24px;
-			height: 24px;
-		}
-
 		.start-btn {
 			padding: 14px 40px;
 			font-size: 1.1rem;
@@ -1225,17 +1005,6 @@
 			max-width: 360px;
 		}
 
-		.lore {
-			font-size: 0.95rem;
-		}
-
-		.feature {
-			font-size: 0.9rem;
-		}
-
-		.rooms-section {
-			max-width: 400px;
-		}
 	}
 
 	/* ===== TABLETS AND UP (768px+) ===== */
@@ -1259,29 +1028,6 @@
 			height: 32px;
 		}
 
-		.user-info {
-			gap: 14px;
-			margin-bottom: 24px;
-		}
-
-		.username {
-			font-size: 1.1rem;
-		}
-
-		.logout-btn {
-			font-size: 0.85rem;
-			padding: 6px 14px;
-			min-height: auto;
-			min-width: auto;
-		}
-
-		.discord-btn {
-			padding: 16px 36px;
-			font-size: 1.1rem;
-			margin-bottom: 28px;
-			width: auto;
-		}
-
 		.start-btn {
 			padding: 16px 48px;
 			font-size: 1.15rem;
@@ -1289,33 +1035,10 @@
 			width: auto;
 		}
 
-		.game-modes {
-			flex-direction: column;
-			justify-content: center;
-			gap: var(--spacing-sm, 8px);
-		}
-
-		.rooms-section {
-			max-width: 460px;
-		}
-
-		.rooms-header {
-			font-size: 0.9rem;
-		}
-
 		.room-btn {
 			font-size: 0.95rem;
 		}
 
-		.lore {
-			font-size: 1rem;
-			line-height: 1.7;
-			margin-bottom: 28px;
-		}
-
-		.feature {
-			font-size: 0.95rem;
-		}
 	}
 
 	/* ===== DESKTOP (1024px+) ===== */
@@ -1339,42 +1062,16 @@
 			height: 36px;
 		}
 
-		.username {
-			font-size: 1.2rem;
-		}
-
-		.discord-btn {
-			padding: 18px 44px;
-			font-size: 1.2rem;
-			letter-spacing: 2px;
-		}
-
 		.start-btn {
 			padding: 18px 56px;
 			font-size: 1.25rem;
 			letter-spacing: 3px;
 		}
 
-		.rooms-section {
-			max-width: 560px;
-		}
-
-		.rooms-header {
-			font-size: 1rem;
-		}
-
 		.room-btn {
 			font-size: 1.05rem;
 		}
 
-		.lore {
-			font-size: 1.15rem;
-			line-height: 1.8;
-		}
-
-		.feature {
-			font-size: 1.05rem;
-		}
 	}
 
 	/* ===== LARGE DESKTOP (1280px+) ===== */
@@ -1388,13 +1085,6 @@
 			letter-spacing: 7px;
 		}
 
-		.lore {
-			font-size: 1.25rem;
-		}
-
-		.feature {
-			font-size: 1.1rem;
-		}
 	}
 
 	/* ===== LOBBY / WAITING ROOM STYLES ===== */
@@ -1718,13 +1408,6 @@
 	}
 
 	/* ===== LEADERBOARD PREVIEW ===== */
-	.leaderboard-preview-section {
-		margin-top: var(--spacing-lg, 16px);
-	}
-
-	.leaderboard-preview-header {
-		color: #00ff88 !important;
-	}
 
 	.leaderboard-preview-list {
 		display: flex;
@@ -1732,25 +1415,8 @@
 		gap: 2px;
 	}
 
-	.lb-row {
-		display: grid;
-		grid-template-columns: 36px 1fr auto 40px;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 10px;
-		font-family: var(--hud-font, monospace);
-		font-size: 0.7rem;
-		border-radius: 4px;
-		transition: background 0.15s;
-	}
-
 	.lb-row:hover {
 		background: rgba(0, 255, 136, 0.04);
-	}
-
-	.lb-rank {
-		color: #556677;
-		font-size: 0.65rem;
 	}
 
 	.lb-name {
@@ -1767,12 +1433,6 @@
 		text-align: right;
 	}
 
-	.lb-wave {
-		color: #556677;
-		font-size: 0.6rem;
-		text-align: right;
-	}
-
 	.lb-gold .lb-rank,
 	.lb-gold .lb-name { color: #ffdd00; }
 	.lb-gold .lb-score { color: #ffdd00; text-shadow: 0 0 8px rgba(255, 221, 0, 0.4); }
@@ -1783,135 +1443,332 @@
 	.lb-bronze .lb-rank,
 	.lb-bronze .lb-name { color: #cd7f32; }
 
-	.leaderboard-view-all {
-		display: inline-block;
-		margin-top: 10px;
+	/* ===== HOME ===== */
+	/* The game fills the window behind one column of words. */
+	.home {
+		display: block;
+		padding: 0;
+		background: #02030f;
+	}
+
+	.hero {
+		position: absolute;
+		inset: 0 0 auto;
+		height: 46svh;
+		overflow: hidden;
+		pointer-events: none;
+		-webkit-mask-image: linear-gradient(#000 55%, transparent);
+		mask-image: linear-gradient(#000 55%, transparent);
+	}
+
+	.hero img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		/* Closer in, so the ship is not a speck on a phone. */
+		transform: scale(1.35);
+	}
+
+	.home-content {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 24px;
+		box-sizing: border-box;
+		min-height: 100%;
+		max-width: 520px;
+		margin: 0 auto;
+		padding: calc(46svh - 64px) 20px calc(var(--safe-bottom, 0px) + 24px);
+	}
+
+	.home .org-line {
+		justify-content: flex-start;
+		gap: 10px;
+		margin: 0 0 -16px;
+	}
+
+	.home .title {
+		margin: 0;
+		font-size: clamp(4.25rem, 21vw, 6rem);
+		letter-spacing: 0.02em;
+		/* The first letter's side bearing would set it in from the text below. */
+		text-indent: -0.05em;
+	}
+
+	.home .title-game {
+		filter: none;
+	}
+
+	.lede {
+		margin: 0;
+		font-size: 1.0625rem;
+		line-height: 1.55;
+		color: #c3cfe2;
+		text-wrap: pretty;
+	}
+
+	.actions {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.home .start-btn,
+	.discord-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		width: 100%;
+		max-width: none;
+		min-height: 54px;
+		margin: 0;
+		padding: 0 16px;
 		font-family: var(--hud-font, monospace);
-		font-size: 0.6rem;
-		letter-spacing: 2px;
-		color: #4488ff;
+		font-size: 1rem;
+		font-weight: 700;
+		letter-spacing: 1.5px;
+		border: 1px solid transparent;
+		border-radius: 8px;
+		box-shadow: none;
+		cursor: pointer;
+		transition: background 0.15s, border-color 0.15s;
+	}
+
+	.home .solo-btn {
+		color: #00140a;
+		background: #00ff88;
+	}
+
+	.home .solo-btn:hover {
+		transform: none;
+		background: #5cffb2;
+	}
+
+	.home .multiplayer-btn {
+		color: #cfe0ff;
+		background: rgba(68, 136, 255, 0.16);
+		border-color: rgba(104, 158, 255, 0.6);
+	}
+
+	.home .multiplayer-btn:hover {
+		transform: none;
+		background: rgba(68, 136, 255, 0.32);
+	}
+
+	.discord-btn {
+		letter-spacing: 0.5px;
+		color: #fff;
+		background: #5865f2;
+	}
+
+	.discord-btn:hover {
+		background: #6d79f6;
+	}
+
+	.discord-icon {
+		width: 22px;
+		height: 22px;
+	}
+
+	.login-prompt {
+		margin: -2px 0 0;
+		font-size: 0.875rem;
+		color: #93a3bd;
+	}
+
+	.music-btn {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: 10px;
+		min-height: 44px;
+		padding: 0;
+		font-family: var(--hud-font, monospace);
+		font-size: 0.9375rem;
+		color: #7fe8e0;
+		background: none;
+		border: 0;
+		cursor: pointer;
+	}
+
+	.music-btn:hover {
+		color: #c9fffa;
+	}
+
+	.home button:focus-visible,
+	.home a:focus-visible {
+		outline: 2px solid #7fe8e0;
+		outline-offset: 3px;
+	}
+
+	.bars {
+		display: flex;
+		align-items: flex-end;
+		gap: 3px;
+		height: 16px;
+	}
+
+	.bars i {
+		width: 3px;
+		height: 100%;
+		background: currentColor;
+		transform: scaleY(0.3);
+		transform-origin: bottom;
+	}
+
+	.bars i:nth-child(2) { transform: scaleY(0.8); }
+	.bars i:nth-child(3) { transform: scaleY(0.5); }
+
+	.on .bars i {
+		animation: bar 0.5s ease-in-out infinite alternate;
+	}
+
+	.on .bars i:nth-child(2) { animation-delay: -0.3s; }
+	.on .bars i:nth-child(3) { animation-delay: -0.15s; }
+	.on .bars i:nth-child(4) { animation-delay: -0.45s; }
+
+	@keyframes bar {
+		from { transform: scaleY(0.2); }
+		to { transform: scaleY(1); }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.on .bars i { animation: none; }
+	}
+
+	.panel-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 0 8px;
+		font-family: var(--hud-font, monospace);
+		font-size: 0.8125rem;
+		font-weight: 700;
+		letter-spacing: 1.5px;
+		color: #93a3bd;
+	}
+
+	.leaderboard-view-all {
+		margin-left: auto;
+		padding: 8px 0;
+		color: #7fb0ff;
 		text-decoration: none;
-		transition: color 0.2s;
 	}
 
 	.leaderboard-view-all:hover {
 		color: #00ff88;
 	}
-	/* The feature list reads as one left-aligned block, centred as a whole. */
-	.features {
-		width: fit-content;
-		max-width: 100%;
-		margin-inline: auto;
-		text-align: left;
+
+	.lb-row {
+		display: grid;
+		grid-template-columns: 28px 1fr auto 28px;
+		gap: 10px;
+		padding: 7px 0;
+		font-family: var(--hud-font, monospace);
+		font-size: 0.875rem;
+		font-variant-numeric: tabular-nums;
+		border-top: 1px solid rgba(120, 160, 220, 0.14);
 	}
 
-	.feature {
-		justify-content: flex-start;
-		align-items: baseline;
+	.lb-rank,
+	.lb-wave {
+		color: #7f8fa8;
 	}
 
-	.feature-icon {
-		width: 1.2em;
-		text-align: center;
+	.lb-wave {
+		text-align: right;
 	}
 
-	/* Wide screens: words and buttons on the left, the game on the right. */
-	@media (min-width: 1024px) {
-		.welcome-content {
-			display: grid;
-			grid-template-columns: minmax(320px, 2fr) 3fr;
-			grid-template-rows: auto auto 1fr;
-			grid-template-areas: 'head hero' 'play hero' 'about hero';
-			column-gap: 48px;
-			max-width: 1280px;
-			padding: 0;
-		}
+	.home .dev-login {
+		box-sizing: border-box;
+		max-width: none;
+		margin: 0;
+	}
 
-		.masthead {
-			grid-area: head;
-		}
+	.home .footer-link {
+		align-self: flex-start;
+		padding: 8px 0;
+		color: #7f8fa8;
+	}
 
-		.play {
-			grid-area: play;
-		}
+	.user-info {
+		position: absolute;
+		z-index: 1;
+		top: calc(var(--safe-top, 0px) + 12px);
+		right: calc(var(--safe-right, 0px) + 12px);
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 5px 6px 5px 5px;
+		background: rgba(2, 4, 16, 0.78);
+		border-radius: 999px;
+	}
 
-		.about {
-			grid-area: about;
-		}
+	.avatar {
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+	}
 
+	.username {
+		font-family: var(--hud-font, monospace);
+		font-size: 0.9375rem;
+		color: #00ff88;
+	}
+
+	.logout-btn {
+		min-height: 32px;
+		padding: 0 12px;
+		font-family: var(--hud-font, monospace);
+		font-size: 0.8125rem;
+		color: #b4c2d8;
+		background: rgba(140, 170, 220, 0.14);
+		border: 0;
+		border-radius: 999px;
+		cursor: pointer;
+	}
+
+	.logout-btn:hover {
+		color: #fff;
+		background: rgba(140, 170, 220, 0.28);
+	}
+
+	/* Room for both: words on the left, the game from there to the right edge. */
+	@media (min-width: 900px) {
 		.hero {
-			grid-area: hero;
-			align-self: start;
-			position: sticky;
-			top: 0;
-			width: 100%;
-			max-width: none;
-			margin: 0;
+			position: fixed;
+			inset: 0 0 0 28%;
+			height: auto;
+			-webkit-mask-image: linear-gradient(to right, transparent, #000 32%);
+			mask-image: linear-gradient(to right, transparent, #000 32%);
 		}
 
 		.hero img {
-			max-height: none;
+			transform: none;
 		}
 
-		.play .start-btn,
-		.play .discord-btn {
-			width: 100%;
-			max-width: 360px;
-			padding-inline: 8px;
-			font-size: 0.95rem;
-			letter-spacing: 0.5px;
-			white-space: nowrap;
-		}
-	}
-
-	/* Full screens: the game in the middle, as large as the window allows. */
-	@media (min-width: 1400px) {
-		.welcome-content {
-			/* Height of the drawing when it fills the window, turned into its width. */
-			--hero-width: min(calc(100vw - 800px), calc((100dvh - 48px) * 600 / 460));
-			grid-template-columns: minmax(320px, 1fr) var(--hero-width) minmax(320px, 1fr);
-			grid-template-rows: 1fr auto auto 1fr;
-			grid-template-areas:
-				'. hero about'
-				'head hero about'
-				'play hero about'
-				'. hero about';
-			column-gap: 40px;
+		.home-content {
+			justify-content: center;
+			width: clamp(340px, 27vw, 540px);
 			max-width: none;
+			margin: 0 0 0 clamp(32px, 6vw, 140px);
+			padding: 32px 0;
 		}
 
-		.hero {
-			position: static;
+		.home .title {
+			font-size: clamp(5.5rem, 8.2vw, 10rem);
 		}
 
-		.about {
-			align-self: center;
+		.lede {
+			font-size: clamp(1.0625rem, 0.95vw, 1.375rem);
 		}
 
-		.masthead,
-		.play,
-		.about {
-			width: 100%;
-			max-width: 420px;
-			justify-self: center;
-		}
-
-		.lore {
-			font-size: 1.1rem;
-		}
-
-		.lore br {
-			display: none;
-		}
-
-		/* The name has to fit its column. */
-		.title {
-			font-size: 5.25rem;
-			letter-spacing: 4px;
-		}
-
-		.lb-row {
-			font-size: 0.85rem;
+		.user-info {
+			position: fixed;
+			top: 20px;
+			right: 24px;
 		}
 	}
 </style>

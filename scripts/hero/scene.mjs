@@ -1,346 +1,319 @@
 // @ts-nocheck: a drawing script; src/lib/hero.test.ts holds its rules.
-// The home page hero: 30 s of the game as it is really played, seen from above
-// with the ship fixed in the middle, looping with no seam. What it shows must
-// stay true to the game: a wave 1 hostile takes two hits, a converted ship goes
-// to work a node, a node slides into its slot while the player is near, and
-// asteroids are scenery that nothing breaks.
+// The home page hero: sim.mjs plays all six waves, this draws it from above
+// with the ship fixed in the middle, as an SVG that loops with no seam.
 
 import { SHIP } from './ship.mjs';
+import { simulate, flight, skipping, waveAt, LAP, SAMPLE, SAMPLES, DISTANCE, STAGE, SKIP, WAVES } from './sim.mjs';
 
-export const LAP = 30;
-export const TILE = 300;
-const W = 600, H = 460, CX = 300, CY = 245;
-const STEP = 0.2;
-const GREEN = '#00ff88', BLUE = '#4488ff', RED = '#e0533d', CYAN = '#00ffcc', GOLD = '#ffcc44';
+export { LAP };
+export const TILE = 600;
+// Wider than any one screen shows: the page crops it around the ship.
+const W = 960, H = 700, CX = W / 2, CY = H / 2;
+const LAP_PX = TILE * Math.round((21.8 * DISTANCE) / TILE);
+/** Pixels per game unit: about what the game's camera gives in this height. */
+const U = LAP_PX / DISTANCE;
+const GREEN = '#00ff88', BLUE = '#4488ff', CYAN = '#00ffcc', GOLD = '#ffcc44';
 const FONT = `font-family="'Courier New',monospace"`;
 
-const times = Array.from({ length: Math.round(LAP / STEP) + 1 }, (_, i) => i * STEP);
 const n = (v) => +v.toFixed(1);
 const mod = (v, m) => ((v % m) + m) % m;
 const clamp = (v) => Math.min(1, Math.max(0, v));
-const ease = (v) => v * v * (3 - 2 * v);
-const lerp = (a, b, k) => a + (b - a) * k;
+const mix = (a, b, k) => a + (b - a) * k;
+const deg = (r) => (r * 180) / Math.PI;
 const window_ = (t, from, to, rise = 0.2, fall = rise) => clamp((t - from) / rise) * clamp((to - t) / fall);
+const times = Array.from({ length: SAMPLES }, (_, i) => i * SAMPLE);
+const index = (t) => Math.min(SAMPLES - 1, Math.round(t / SAMPLE));
 
-function path(points, t, shape = ease) {
-	const i = points.findIndex(([at]) => at >= t);
-	if (i <= 0) return i === 0 ? points[0][1] : points[points.length - 1][1];
-	const [a, va] = points[i - 1], [b, vb] = points[i];
-	return lerp(va, vb, shape((t - a) / (b - a)));
-}
+/** Set to a second to draw that moment instead of the film. */
+let frozen = null;
 
-// ── The flight ──────────────────────────────────────────────────────
-// How far the ship has flown. One lap is a whole number of ground tiles.
-const NORTH = [[0, 0], [3, 240], [9, 640], [12, 900], [15, 1200], [16.5, 1330], [20.5, 1400], [23, 1650], [30, 2400]];
-const EAST = [[0, 0], [4, -30], [9, 40], [12, 70], [15, -20], [17, -50], [20.5, -40], [24, 50], [27, 20], [30, 0]];
-const DISTANCE = NORTH[NORTH.length - 1][1];
-const camY = (t) => path(NORTH, t, (k) => k);
-const camX = (t) => path(EAST, t);
-
-/** Screen position of something fixed to the world. */
-export function onWorld(x, y, t) {
-	const north = mod(y - camY(mod(t, LAP)) + DISTANCE / 2, DISTANCE) - DISTANCE / 2;
-	return { x: CX + x - camX(mod(t, LAP)), y: CY - north, seen: Math.abs(north) < 420 ? 1 : 0 };
-}
-/** A world point that is at screen offset (dx, dy) from the ship at time `at`. */
-const placeAt = (at, dx, dy) => [camX(at) + dx, camY(at) - dy];
-
-const centre = { x: CX, y: CY };
-/** Which way the ship points, in degrees clockwise from up: it aims where it shoots. */
-const AIM = [[0, 0], [3, 0], [3.8, -55], [5.6, -55], [6.4, 48], [8.4, 48], [9.6, 0], [14.8, 0], [15.6, 65], [17.2, 65], [18, 0], [22.6, 0], [23.4, -125], [25.4, -125], [26.2, 115], [27.8, 115], [29, 0], [30, 0]];
-export const heading = (t) => path(AIM, mod(t, LAP));
-
-const animate = (attr, values, dur = LAP) =>
-	`<animate attributeName="${attr}" dur="${dur}s" repeatCount="indefinite" values="${values.join(';')}"/>`;
-
-/** A group that follows `at(t)` -> {x, y, scale, turn, seen}. */
-function sprite(shape, at) {
-	const states = times.map((t) => at(t === LAP ? 0 : t));
-	const move = (type, values) =>
-		`<animateTransform attributeName="transform" type="${type}" additive="sum" dur="${LAP}s" repeatCount="indefinite" values="${values.join(';')}"/>`;
-	let out = move('translate', states.map((s) => `${n(s.x)} ${n(s.y)}`));
-	if (states.some((s) => s.turn)) out += move('rotate', states.map((s) => n(s.turn ?? 0)));
-	if (states.some((s) => (s.scale ?? 1) !== 1)) out += move('scale', states.map((s) => (s.scale ?? 1).toFixed(2)));
-	return `<g opacity="0">${out}${animate('opacity', states.map((s) => +(s.seen ?? 1).toFixed(2)))}${shape}</g>`;
-}
-
-/** Shown while `seen(t)`; does not move. */
-const shown = (shape, seen) => {
-	const values = times.map((t) => +seen(t === LAP ? 0 : t).toFixed(2));
-	return `<g opacity="0">${animate('opacity', values)}${shape}</g>`;
-};
-
-// ── Ships, bolts, bursts ────────────────────────────────────────────
-const cone = (light, dark, edge) =>
-	`<path d="M0 -20L12 12L0 8Z" fill="${light}"/><path d="M0 -20L-12 12L0 8Z" fill="${dark}"/>` +
-	`<path d="M0 -20L12 12L0 16L-12 12Z" fill="none" stroke="${edge}" stroke-width="1.2"/>` +
-	`<path d="M-21 6H-9M9 6H21" stroke="${edge}" stroke-width="4"/>`;
-const hostileShape = cone(RED, '#9c3425', '#ff6a50');
-const allyShape =
-	cone('#21d79a', '#0b8a63', CYAN) +
-	`<circle r="5" fill="${CYAN}" opacity="0.8"/><ellipse cy="9" rx="17" ry="6" fill="none" stroke="#00ffaa" stroke-width="2" opacity="0.5"/>`;
-
-const facing = (from, to) => (Math.atan2(to.x - from.x, from.y - to.y) * 180) / Math.PI;
-
-/** A dashed bolt from a to b that lands at `lands`. */
-function bolt(lands, a, b, colour, side = 0) {
-	const at = lands - 0.4;
-	const from = a(at), to = b(lands);
-	const turn = facing(from, to);
-	const off = { x: side * Math.cos((turn * Math.PI) / 180), y: side * Math.sin((turn * Math.PI) / 180) };
-	return sprite(`<path d="M0 -13V13" stroke="${colour}" stroke-width="4" stroke-dasharray="8 3"/>`, (t) => {
-		const k = clamp((t - at) / 0.4);
-		return { x: lerp(from.x, to.x, k) + off.x, y: lerp(from.y, to.y, k) + off.y, turn, seen: t > at && t < lands ? 1 : 0 };
-	});
-}
-
-const burst = (at, where, colour, size = 14) =>
-	sprite(`<circle r="${size}" fill="none" stroke="${colour}" stroke-width="2.5"/>`, (t) => {
-		const k = clamp((t - at) / 0.6), p = where(Math.max(at, t));
-		return { x: p.x, y: p.y, scale: 0.3 + 1.4 * ease(k), seen: t >= at && t < at + 0.6 ? 1 - k : 0 };
-	});
-
-const popup = (at, where, text) =>
-	sprite(`<text text-anchor="middle" ${FONT} font-size="17" font-weight="bold" fill="${GREEN}">${text}</text>`, (t) => {
-		const k = clamp((t - at) / 1), p = where(Math.max(at, t));
-		return { x: p.x, y: p.y - 20 - 24 * k, seen: t >= at && t < at + 1 ? 1 - k * k : 0 };
-	});
-
-// ── Nodes ───────────────────────────────────────────────────────────
-const nodeShape = (colour) =>
-	`<path d="M0 -15L13 -8V8L0 15L-13 8V-8Z" fill="${colour}"/><path d="M0 -15V15M-13 -8L13 8M13 -8L-13 8" stroke="#000" stroke-opacity="0.25"/>` +
-	`<path d="M0 -26L23 -13V13L0 26L-23 13V-13ZM0 -26L13 8H-13ZM0 26L13 -8H-13Z" fill="none" stroke="${colour}" stroke-opacity="0.55"/>`;
-
-const LOCK = 20.4;
-/** The node being solved. It starts off its slot and slides in while the ship is near. */
-const nodeAt = (t) => {
-	const k = ease(clamp((t - 17) / (LOCK - 17)));
-	const [x, y] = placeAt(19, -10, -125);
-	const p = onWorld(x + 55 * k, y - 20 * k, t);
-	return p;
-};
-
-function node() {
-	const unlocked = sprite(nodeShape(GOLD), (t) => ({ ...nodeAt(t), seen: t < LOCK || t > 28 ? nodeAt(t).seen : 0 }));
-	const locked = sprite(nodeShape('#7fa6c8'), (t) => ({ ...nodeAt(t), seen: t >= LOCK && t <= 28 ? nodeAt(t).seen : 0 }));
-	const ring = sprite(`<circle r="34" fill="none" stroke="${CYAN}" stroke-width="3"/>`, (t) => ({
-		...nodeAt(t),
-		scale: lerp(1.7, 1, clamp((t - 17) / (LOCK - 17))),
-		seen: window_(t, 16.6, LOCK)
-	}));
-	const [sx, sy] = placeAt(19, 45, -105);
-	const slot = sprite(`<circle r="4" fill="none" stroke="${GOLD}" stroke-dasharray="2 2"/>`, (t) => ({
-		...onWorld(sx, sy, t),
-		seen: window_(t, 16.6, LOCK) * 0.8
-	}));
-	return slot + unlocked + locked + ring + burst(LOCK, nodeAt, BLUE, 34) + popup(LOCK, nodeAt, 'NODE ALIGNED');
-}
-
-// ── A hostile: flies in, shoots, takes two hits, turns, goes to work ──
-function hostile({ path: route, fires, hits, slot = 0, stays = false, spread = 0 }) {
-	const [first, turned] = hits;
-	const red = (t) => ({
-		x: path(route.map(([at, x]) => [at, x]), t, (k) => k),
-		y: path(route.map(([at, , y]) => [at, y]), t, (k) => k)
-	});
-	const from = route[0][0];
-	const redSeen = (t) => (t >= from && t < turned + 0.5 ? clamp((t - from) / 0.3) : 0);
-	const hullBar = `<rect x="-18" y="-32" width="36" height="4" fill="#330800"/><rect x="-18" y="-32" width="12" height="4" fill="#ff5522"/>`;
-
-	// Converted: it leaves for the node and orbits it, still working, until it is done.
-	const conversionSpot = red(turned);
-	const [wx, wy] = [conversionSpot.x - CX + camX(turned), camY(turned) - (conversionSpot.y - CY)];
-	const where = (t) => onWorld(wx, wy, t);
-	const green = (t) => {
-		const start = where(t);
-		if (!stays) {
-			// Other nodes are off the screen: it flies away to one.
-			const k = clamp((t - turned - 0.5) / 2.2);
-			return { x: start.x + (slot % 2 ? 260 : -200) * ease(k), y: start.y - 420 * k, seen: t >= turned + 0.5 && t < turned + 2.7 ? 1 : 0 };
+// ── Tracks ──────────────────────────────────────────────────────────
+/** The samples that cannot be left out: the rest lie on the line between them. */
+export function keys(rows, tolerance) {
+	const kept = [0];
+	for (let a = 0; a < rows.length - 1; ) {
+		// The slopes a line from `a` may have and still pass near every sample so far.
+		const low = rows[a].map(() => -Infinity), high = rows[a].map(() => Infinity);
+		let b = a;
+		for (let c = a + 1; c < rows.length; c++) {
+			const slope = rows[c].map((v, d) => (v - rows[a][d]) / (c - a));
+			if (slope.some((v, d) => v < low[d] || v > high[d])) break;
+			b = c;
+			slope.forEach((v, d) => {
+				low[d] = Math.max(low[d], v - tolerance / (c - a));
+				high[d] = Math.min(high[d], v + tolerance / (c - a));
+			});
 		}
-		const a = (t / LAP) * 2 * Math.PI * 7 + slot * Math.PI;
-		const node_ = nodeAt(t);
-		const orbit = { x: node_.x + 52 * Math.cos(a), y: node_.y + 40 * Math.sin(a) };
-		const k = ease(clamp((t - turned - 0.5) / 3));
-		const leave = clamp((t - LOCK - 0.6) / 2.4);
-		const x = lerp(start.x, orbit.x, k) + (slot ? 300 : -300) * ease(leave);
-		const y = lerp(start.y, orbit.y, k) - 260 * leave;
-		return { x, y, seen: t >= turned + 0.5 && t < LOCK + 3 && node_.seen + where(t).seen > 0 ? 1 : 0 };
+		kept.push(b);
+		a = b;
+	}
+	return kept;
+}
+
+function timing(rows, tolerance, text) {
+	const kept = keys(rows, tolerance);
+	const at = kept.map((i) => +(i / (rows.length - 1)).toFixed(4)).join(';');
+	return `dur="${LAP}s" repeatCount="indefinite" keyTimes="${at}" values="${kept.map((i) => text(rows[i])).join(';')}"`;
+}
+const still_ = (rows) => rows[index(frozen)];
+const constant = (rows) => rows.every((r) => r.every((v, d) => v === rows[0][d]));
+
+/** A group that follows `at(t, i)` -> {x, y, scale, turn, seen}. */
+function sprite(shape, at) {
+	const states = times.map((t, i) => at(t, i));
+	const shown = states.map((s) => s.seen ?? 1);
+	// Out of sight a thing holds still, so its track stays short.
+	let last = states[Math.max(0, shown.findIndex((v) => v > 0))];
+	states.forEach((s, i) => { if (shown[i] > 0 || shown[i - 1] > 0 || shown[i + 1] > 0) last = s; else states[i] = last; });
+	const rows = {
+		translate: states.map((s) => [n(s.x), n(s.y)]),
+		rotate: states.map((s) => [n(s.turn ?? 0)]),
+		scale: states.map((s) => [+(s.scale ?? 1).toFixed(2)])
 	};
-	const greenTurned = sprite(allyShape, (t) => {
-		const p = green(t), q = green(t + 0.1);
-		return { ...p, turn: n(facing(p, q)) };
-	});
-
-	const link = stays
-		? shown(
-				(() => {
-					const values = times.map((t) => {
-						const p = green(t === LAP ? 0 : t), q = nodeAt(t === LAP ? 0 : t);
-						return `M${n(p.x)} ${n(p.y)}L${n(q.x)} ${n(q.y)}`;
-					});
-					return `<path d="${values[0]}" fill="none" stroke="${GREEN}" stroke-width="1.5" stroke-opacity="0.55">${animate('d', values)}</path>`;
-				})(),
-				(t) => window_(t, turned + 3.4, LOCK)
-			)
-		: '';
-
-	const sides = spread ? [-spread, spread] : [0];
-	return (
-		link +
-		sprite(hostileShape, (t) => ({ ...red(t), turn: n(facing(red(t), centre)), seen: redSeen(t) })) +
-		sprite(hullBar, (t) => ({ ...red(t), seen: t >= first && t < turned ? 1 : 0 })) +
-		sprite(
-			`<path d="M0 -24L17 -17L24 0L17 17L0 24L-17 17L-24 0L-17 -17Z" fill="none" stroke="#aaff00" stroke-width="4" stroke-dasharray="10 5"/>`,
-			(t) => ({ ...red(t), turn: n((t - turned) * 300), seen: window_(t, turned, turned + 0.6, 0.1) })
-		) +
-		greenTurned +
-		fires.map((at) => bolt(at, red, () => centre, '#ff5a3c') + burst(at, () => centre, BLUE, 16)).join('') +
-		hits.map((at) => sides.map((s) => bolt(at, () => centre, red, '#7dffc0', s)).join('') + burst(at, red, GREEN)).join('') +
-		popup(first, red, '+5') +
-		popup(turned, red, '+25')
-	);
+	if (frozen !== null) {
+		const seen = shown[index(frozen)];
+		return seen > 0
+			? `<g opacity="${+seen.toFixed(2)}" transform="translate(${still_(rows.translate)}) rotate(${still_(rows.rotate)}) scale(${still_(rows.scale)})">${shape}</g>`
+			: '';
+	}
+	if (constant(rows.rotate) && rows.rotate[0][0]) shape = `<g transform="rotate(${rows.rotate[0][0]})">${shape}</g>`;
+	let out = '';
+	for (const [type, tolerance] of [['translate', 0.6], ['rotate', 1.2], ['scale', 0.03]]) {
+		if (type !== 'translate' && constant(rows[type])) continue;
+		out += `<animateTransform attributeName="transform" type="${type}" additive="sum" ${timing(rows[type], tolerance, (r) => r.join(' '))}/>`;
+	}
+	return `<g opacity="0">${out}<animate attributeName="opacity" ${timing(shown.map((v) => [+v.toFixed(2)]), 0.03, (r) => r[0])}/>${shape}</g>`;
 }
 
-// ── Scenery and pickups ─────────────────────────────────────────────
-function asteroid(at, dx, dy, r) {
-	const [x, y] = placeAt(at, dx, dy);
-	const s = (v) => n(v * r);
-	const shape =
-		`<path d="M0 ${s(-1)}L${s(0.9)} ${s(-0.45)}L${s(0.85)} ${s(0.55)}L${s(0.05)} ${s(1)}L${s(-0.9)} ${s(0.45)}L${s(-0.85)} ${s(-0.55)}Z" fill="#1d1e1c"/>` +
-		`<path d="M0 ${s(-1)}L${s(0.45)} ${s(0.25)}L${s(-0.55)} ${s(0.2)}Z" fill="#383932"/>` +
-		`<path d="M${s(0.45)} ${s(0.25)}L${s(0.05)} ${s(1)}L${s(-0.55)} ${s(0.2)}Z" fill="#2a2b27"/>` +
-		`<path d="M0 ${s(-1)}L${s(0.9)} ${s(-0.45)}L${s(0.45)} ${s(0.25)}Z" fill="#2c2d29"/>`;
-	return sprite(shape, (t) => ({ ...onWorld(x, y, t), turn: n(18 * Math.sin((t / LAP) * 2 * Math.PI * 2 + r)) }));
+/** A path whose points move: `points(t, i)` -> numbers, `d` -> path data. */
+function line(attrs, points, d) {
+	const rows = times.map((t, i) => points(t, i).map(n));
+	if (frozen !== null) return `<path ${attrs} d="${d(still_(rows))}"/>`;
+	return `<path ${attrs} d="${d(rows[0])}"><animate attributeName="d" ${timing(rows, 0.8, d)}/></path>`;
 }
 
-const PICKUP = { SHIELD: { colour: BLUE, at: 10.6 }, MULTI: { colour: '#ff44ff', at: 14.2 }, REPAIR: { colour: '#44ff44', at: 28.3 } };
-
-function pickup(name) {
-	const { colour, at } = PICKUP[name];
-	const [x, y] = placeAt(at, 0, 0);
-	const where = (t) => onWorld(x, y, t);
-	const shape =
-		`<circle r="21" fill="${colour}" fill-opacity="0.12"/><path d="M0 -12L11 -4L7 11H-7L-11 -4Z" fill="${colour}" fill-opacity="0.75"/>` +
-		`<ellipse rx="25" ry="8" fill="none" stroke="${colour}" stroke-opacity="0.5" transform="rotate(-18)"/>` +
-		`<rect x="14" y="-13" width="66" height="24" rx="6" fill="${colour}" fill-opacity="0.16" stroke="${colour}" stroke-opacity="0.6"/>` +
-		`<text x="47" y="4" text-anchor="middle" ${FONT} font-size="12" font-weight="bold" fill="${colour}">${name}</text>`;
-	return sprite(shape, (t) => ({ ...where(t), seen: t < at || t > at + 8 ? where(t).seen : 0 })) + burst(at, () => centre, colour, 22);
+/** Screen position of something at (x, y) in the world. */
+export function onWorld(x, y, t) {
+	const p = flight(mod(t, LAP));
+	const north = (mod(y - p.y + DISTANCE / 2, DISTANCE) - DISTANCE / 2) * U;
+	const east = (x - p.x) * U;
+	return { x: CX + east, y: CY - north, seen: Math.abs(north) < H / 2 + 90 && Math.abs(east) < W / 2 + 90 ? 1 : 0 };
 }
 
-// ── Ground, ship, HUD ───────────────────────────────────────────────
+// ── Shapes ──────────────────────────────────────────────────────────
+const cone = (light, dark, edge) =>
+	`<path d="M0 -20L12 14L0 10Z" fill="${light}"/><path d="M0 -20L-12 14L0 10Z" fill="${dark}"/>` +
+	`<path d="M0 -23L14 16L0 20L-14 16Z" fill="none" stroke="${edge}" stroke-opacity="0.7"/>` +
+	`<path d="M-25 5H-9M9 5H25" stroke="${edge}" stroke-width="5"/>`;
+const RED_SHIP = cone('#e0533d', '#9c3425', '#ff6a50');
+const TURNING_SHIP = cone('#b5d25a', '#7c9440', '#ccff00');
+const GREEN_SHIP = cone('#21d79a', '#0b8a63', CYAN) + `<circle r="6" fill="${CYAN}" opacity="0.8"/><ellipse cy="10" rx="20" ry="7" fill="none" stroke="#00ffaa" stroke-width="2.5" opacity="0.5"/>`;
+const nodeShape = (colour) =>
+	`<path d="M0 -27L23 -14V14L0 27L-23 14V-14Z" fill="${colour}"/><path d="M0 -27V27M-23 -14L23 14M23 -14L-23 14" stroke="#000" stroke-opacity="0.22"/>` +
+	`<path d="M0 -46L40 -23V23L0 46L-40 23V-23ZM0 -46L23 14H-23ZM0 46L23 -14H-23Z" fill="none" stroke="${colour}" stroke-opacity="0.5"/>`;
+
+// ── The film ────────────────────────────────────────────────────────
 function ground() {
 	let seed = 11;
 	const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 	const at = () => n(12 + rand() * (TILE - 24));
-	const dots = Array.from({ length: 90 }, () => `<circle cx="${at()}" cy="${at()}" r="${(0.6 + rand()).toFixed(1)}" opacity="${(0.15 + rand() * 0.45).toFixed(2)}"/>`).join('');
-	const squares = Array.from({ length: 9 }, () => {
-		const x = at(), y = at(), s = n(6 + rand() * 9);
-		return `<rect x="${x}" y="${y}" width="${s}" height="${s}" opacity="0.14"/>`;
-	}).join('');
-	const moves = times.map((t) => `${n(-camX(t))} ${n(camY(t))}`);
+	const dots = Array.from({ length: 260 }, () => `<circle cx="${at()}" cy="${at()}" r="${(0.5 + rand()).toFixed(1)}" opacity="${(0.12 + rand() * 0.45).toFixed(2)}"/>`).join('');
+	const squares = Array.from({ length: 26 }, () => { const s = n(5 + rand() * 11); return `<rect x="${at()}" y="${at()}" width="${s}" height="${s}" opacity="0.12"/>`; }).join('');
+	const rows = times.map((t) => { const p = flight(t); return [n(-p.x * U), n(p.y * U)]; });
+	const rect = `<rect x="${-2 * TILE}" y="${-LAP_PX - TILE}" width="${W + 4 * TILE}" height="${LAP_PX + H + 2 * TILE}" fill="url(#g)"/>`;
 	return (
 		`<pattern id="g" width="${TILE}" height="${TILE}" patternUnits="userSpaceOnUse">` +
-		`<path d="M0 .5H${TILE}M.5 0V${TILE}" stroke="#1a3366" stroke-opacity="0.45"/><g fill="#9fc4e8">${dots}${squares}</g></pattern>` +
-		`<g id="ground"><animateTransform attributeName="transform" type="translate" dur="${LAP}s" repeatCount="indefinite" values="${moves.join(';')}"/>` +
-		`<rect x="${-TILE}" y="${-DISTANCE - TILE}" width="${W + 2 * TILE}" height="${DISTANCE + H + 2 * TILE}" fill="url(#g)"/></g>`
+		`<path d="M0 .5H${TILE}M.5 0V${TILE}" stroke="#1a3366" stroke-opacity="0.4"/><g fill="#9fc4e8">${dots}${squares}</g></pattern>` +
+		(frozen !== null
+			? `<g id="ground" transform="translate(${still_(rows)})">${rect}</g>`
+			: `<g id="ground"><animateTransform attributeName="transform" type="translate" ${timing(rows, 0.3, (r) => r.join(' '))}/>${rect}</g>`)
 	);
 }
 
-const HEALTH = [[0, 100], [4.6, 100], [4.7, 85], [7.4, 85], [7.5, 70], [10.6, 70], [10.9, 100], [24, 100], [24.1, 85], [28.3, 85], [28.7, 100], [30, 100]];
+/** How far east the ship is when it passes a given latitude. */
+const eastAt = (y) => flight(times.find((t) => flight(t).y >= mod(y, DISTANCE)) ?? 0).x;
 
-function player() {
-	const craft = sprite(
-		`<image href="${SHIP}" x="-27" y="-27" width="54" height="54"/>`,
-		(t) => ({ ...centre, turn: n(heading(t)) })
-	);
-	const bar = sprite(`<rect width="56" height="4" fill="#44ddaa"/>`, (t) => ({ x: CX - 28, y: CY - 48, seen: path(HEALTH, t) > 99 ? 1 : 0 })) +
-		[85, 70].map((h) => sprite(`<rect width="56" height="4" fill="#173a2e"/><rect width="${n(56 * h / 100)}" height="4" fill="#44ddaa"/>`, (t) => ({ x: CX - 28, y: CY - 48, seen: Math.round(path(HEALTH, t)) === h ? 1 : 0 }))).join('');
-	const label = `<text x="${CX}" y="${CY - 53}" text-anchor="middle" ${FONT} font-size="11" fill="#7fe8e0">Player</text>`;
-	const shield = shown(
-		`<circle cx="${CX}" cy="${CY}" r="40" fill="${BLUE}" fill-opacity="0.14" stroke="${BLUE}" stroke-opacity="0.6" stroke-width="2"/>`,
-		(t) => window_(t, 10.6, 22.6, 0.3, 1.2)
-	);
-	return craft + label + bar + shield;
+function asteroids() {
+	let seed = 5;
+	const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+	let out = '';
+	for (let i = 0; i < 60; i++) {
+		const y = (i / 60) * DISTANCE + rand() * 5;
+		const x = eastAt(y) + (i % 2 ? 1 : -1) * (4 + rand() * 20);
+		const s = (v) => n(v * r), r = (0.6 + rand() * 2.7) * U, spin = (rand() - 0.5) * 1.6;
+		const shape =
+			`<path d="M0 ${s(-1)}L${s(0.9)} ${s(-0.45)}L${s(0.85)} ${s(0.55)}L${s(0.05)} ${s(1)}L${s(-0.9)} ${s(0.45)}L${s(-0.85)} ${s(-0.55)}Z" fill="#1d1e1c"/>` +
+			`<path d="M0 ${s(-1)}L${s(0.45)} ${s(0.25)}L${s(-0.55)} ${s(0.2)}Z" fill="#3b3c35"/>` +
+			`<path d="M${s(0.45)} ${s(0.25)}L${s(0.05)} ${s(1)}L${s(-0.55)} ${s(0.2)}Z" fill="#2a2b27"/>` +
+			`<path d="M0 ${s(-1)}L${s(0.9)} ${s(-0.45)}L${s(0.45)} ${s(0.25)}Z" fill="#2e2f2a"/>`;
+		// Turned by how far it is from the ship's row, so it meets itself at the seam.
+		out += sprite(shape, (t) => { const p = onWorld(x, y, t); return { ...p, turn: deg(((p.y - CY) / U / 12) * spin) + i * 40 }; });
+	}
+	return out;
 }
 
-/** One text of a series, on screen from its time to the next one's. The last gives way to the first across the seam. */
-function counter(steps, attrs) {
-	return steps
-		.map(([at, text], i) => {
-			const next = i + 1 < steps.length ? steps[i + 1][0] : 29.6;
-			const seen = i === 0 ? (t) => (t < next || t >= 29.6 ? 1 : 0) : (t) => (t >= at && t < next ? 1 : 0);
-			return text === '' ? '' : shown(`<text ${attrs}>${text}</text>`, seen);
-		})
-		.join('');
+const PICKUP = { SHIELD: BLUE, MULTI: '#ff44ff', REPAIR: '#44ff44' };
+function pickup({ name, at, x, y }) {
+	const colour = PICKUP[name];
+	return sprite(
+		`<circle r="21" fill="${colour}" fill-opacity="0.12"/><path d="M0 -13L12 -4L7 11H-7L-12 -4Z" fill="${colour}" fill-opacity="0.75"/>` +
+			`<ellipse rx="26" ry="8" fill="none" stroke="${colour}" stroke-opacity="0.5" transform="rotate(-18)"/>` +
+			`<rect x="16" y="-14" width="72" height="26" rx="6" fill="${colour}" fill-opacity="0.14" stroke="${colour}" stroke-opacity="0.55"/>` +
+			`<text x="52" y="4" text-anchor="middle" ${FONT} font-size="13" font-weight="bold" fill="${colour}">${name}</text>`,
+		(t) => { const p = onWorld(x, y, t); return { ...p, seen: t < at || t > at + 8 ? p.seen : 0 }; }
+	);
 }
 
-function hud() {
-	const label = (x, y, text, anchor = 'start') => `<text x="${x}" y="${y}" text-anchor="${anchor}" ${FONT} font-size="10" letter-spacing="2" fill="#7b93b8">${text}</text>`;
-	const big = `${FONT} font-size="20" font-weight="bold" fill="${GREEN}"`;
-	const score = counter([[0, 0], [5, 5], [5.6, 30], [7.6, 35], [8.2, 60], [14.2, 85], [16.2, 90], [16.8, 115], [24.6, 120], [25.2, 145], [27, 150], [27.6, 175]], `x="18" y="38" ${big}`);
-	const sats = counter([[0, ''], [6.1, '◉ 1'], [8.7, '◉ 2'], [17.3, '◉ 3'], [25.7, '◉ 4'], [28.1, '◉ 5']], `x="582" y="66" text-anchor="end" ${FONT} font-size="15" fill="${GREEN}"`);
-	const bar = sprite(`<rect width="90" height="4" fill="${BLUE}"/>`, (t) => ({ x: 80, y: 57, seen: t < LOCK || t >= 29.6 ? 1 : 0 })) +
-		sprite(`<rect width="112" height="4" fill="${BLUE}"/>`, (t) => ({ x: 80, y: 57, seen: t >= LOCK && t < 29.6 ? 1 : 0 }));
-	// The radar: the ship in the middle, nodes around it, the one being worked ringed.
-	const dots = [[-22, -12], [18, -24], [26, 8], [-14, 20], [6, 26], [-30, 4]].map(([x, y]) => `<circle cx="${CX + x}" cy="${44 + y}" r="1.8" fill="${GOLD}"/>`).join('');
-	const radar =
-		`<circle cx="${CX}" cy="44" r="36" fill="#071022" fill-opacity="0.85" stroke="${BLUE}" stroke-opacity="0.35"/>` +
-		dots + `<circle cx="${CX}" cy="44" r="2.8" fill="${CYAN}"/>` +
-		counter([[0, '0/20 NODES'], [LOCK, '1/20 NODES']], `x="${CX}" y="92" text-anchor="middle" ${FONT} font-size="10" fill="${GOLD}"`) +
-		sprite(`<circle r="4" fill="none" stroke="${GOLD}"/><circle r="1.8" fill="${GOLD}"/>`, (t) => {
-			const p = nodeAt(t);
-			const dx = (p.x - CX) / 14, dy = (p.y - CY) / 14, d = Math.max(1, Math.hypot(dx, dy) / 30);
-			return { x: CX + dx / d, y: 44 + dy / d, seen: t < LOCK ? 1 : 0 };
-		});
-	// The arrow by the ship that points to the node.
-	const pointer = sprite(`<path d="M0 -7L5 5H-5Z" fill="${CYAN}"/>`, (t) => {
-		const p = nodeAt(t), a = Math.atan2(p.y - CY, p.x - CX);
-		return { x: CX + 82 * Math.cos(a), y: CY + 82 * Math.sin(a), turn: n((a * 180) / Math.PI + 90), seen: window_(t, 9.5, 16.4) };
+// The colour of each wave's nodes, and what it becomes once locked.
+const HUES = [200, 280, 50, 120, 340, 30];
+const open_ = (wave) => `hsl(${HUES[wave - 1]},70%,60%)`;
+const locked_ = (wave) => {
+	const f = (k) => { const a = (k + HUES[wave - 1] / 30) % 12; return 0.5 - 0.35 * Math.max(-1, Math.min(a - 3, 9 - a, 1)); };
+	return `rgb(${[f(0), f(8), f(4)].map((v, i) => Math.round(255 * mix(v, [0.27, 0.67, 1][i], 0.5) * 0.85))})`;
+};
+const ending = (t) => window_(t, film.solved, LAP - 0.02, 0.15, 0.1);
+
+function node(it) {
+	// After its wave the node is far behind, and is set back for the next lap.
+	const over = Math.min(LAP - 0.05, (it.id + 1) * STAGE + 1);
+	const row = (t, i) => it.track[t >= over ? 0 : i];
+	const where = (t, i) => onWorld(row(t, i).x, row(t, i).y, t);
+	return (
+		sprite(nodeShape(open_(it.id + 1)), (t, i) => { const p = where(t, i); return { ...p, scale: 0.85, seen: row(t, i).locked ? 0 : p.seen }; }) +
+		sprite(nodeShape(locked_(it.id + 1)), (t, i) => { const p = where(t, i); return { ...p, seen: row(t, i).locked ? p.seen : 0 }; }) +
+		(it.id === WAVES - 1 ? sprite(nodeShape('#ffffff'), (t, i) => { const p = where(t, i); return { ...p, scale: 1.2 + 0.4 * Math.sin(t * 6), seen: ending(t) * p.seen }; }) : '') +
+		sprite(`<circle r="46" fill="none" stroke="${CYAN}" stroke-width="4" stroke-opacity="0.8"/>`, (t, i) => ({ ...where(t, i), scale: 1.7 - 0.7 * row(t, i).align, seen: row(t, i).near ? 1 : 0 }))
+	);
+}
+
+/** Nodes locked in earlier waves: none in wave 1, a crowd by wave 6. */
+function solvedNodes() {
+	let seed = 23, out = '';
+	const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+	for (let wave = 2; wave <= WAVES; wave++) {
+		const count = wave * 2 - 1;
+		for (let k = 0; k < count; k++) {
+			const y = mix(flight((wave - 1) * STAGE + 0.3).y, flight(wave * STAGE - SKIP).y + 14, (k + rand() * 0.6) / count);
+			const x = eastAt(y) + (k % 2 ? 1 : -1) * (5 + rand() * 15);
+			const from = 1 + Math.floor(rand() * (wave - 1));
+			out += sprite(nodeShape(locked_(from)), (t) => { const p = onWorld(x, y, t); return { ...p, scale: 0.9 }; });
+			if (wave === WAVES) out += sprite(nodeShape('#ffffff'), (t) => ({ ...onWorld(x, y, t), scale: 1.2 + 0.4 * Math.sin(t * 6 + k), seen: ending(t) * onWorld(x, y, t).seen }));
+		}
+	}
+	return out;
+}
+
+/** Fast-forward: streaks, and the number of the wave that comes next. */
+function skips() {
+	let seed = 3, streaks = '';
+	const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+	for (let i = 0; i < 46; i++) streaks += `M${n(rand() * W)} ${n(rand() * H - 120)}v${n(90 + rand() * 260)}`;
+	const amount = (t) => { const s = t % STAGE; return s > STAGE - SKIP ? window_(s, STAGE - SKIP - 0.05, STAGE + 0.05, 0.15, 0.15) : 0; };
+	let out = sprite(`<path d="${streaks}" stroke="#a9d4ff" stroke-width="2" stroke-opacity="0.45"/>`, (t) => ({ x: 0, y: 0, seen: amount(t) }));
+	for (let wave = 1; wave <= WAVES; wave++) {
+		// It comes up during the skip and stays while the wave gets going.
+		const from = mod((wave - 1) * STAGE - SKIP, LAP);
+		out += sprite(
+			`<text text-anchor="middle" ${FONT} font-size="30" font-weight="bold" letter-spacing="6" fill="${GREEN}">WAVE ${wave}</text>`,
+			(t) => ({ x: CX, y: CY - 170, seen: window_(mod(t - from, LAP), 0, 1.7, 0.15, 0.4) })
+		);
+	}
+	return out;
+}
+
+/** The last node is home: everything goes white, and a new lattice begins. */
+const finale = () =>
+	sprite(`<rect width="${W}" height="${H}" fill="#9fd0ff"/>`, (t) => ({ x: 0, y: 0, seen: t > film.solved ? 0.4 * clamp((t - film.solved - 0.35) / 0.5) * clamp((LAP - 0.05 - t) / 0.35) : 0 }));
+
+function hostile(h) {
+	const where = (t, i) => onWorld(h.track[i].x, h.track[i].y, t);
+	const during = (from, to) => (t, i) => {
+		const p = where(t, i);
+		return { ...p, turn: deg(h.track[i].turn), seen: t >= from && t < to ? p.seen : 0 };
+	};
+	const turning = h.turning ?? Infinity, green = h.green ?? Infinity;
+	const ship = during(green, h.until);
+	const target = h.node && ((t) => onWorld(h.node.x, h.node.y, t));
+	return (
+		sprite(RED_SHIP, during(h.at, Math.min(h.until, turning))) +
+		sprite(`<path d="M-20 -36H20" stroke="#330800" stroke-width="4"/><path d="M-20 -36H-7" stroke="#ff5522" stroke-width="4"/>`, (t, i) => ({ ...where(t, i), seen: h.hit !== null && t >= h.hit && t < turning ? 1 : 0 })) +
+		sprite(TURNING_SHIP, during(turning, green)) +
+		sprite(`<path d="M0 -29L21 -21L29 0L21 21L0 29L-21 21L-29 0L-21 -21Z" fill="none" stroke="#aaff00" stroke-width="6"/>`, (t, i) => ({ ...where(t, i), seen: t >= turning && t < green ? 0.2 + (t - turning) * 1.2 : 0 })) +
+		sprite(GREEN_SHIP, ship) +
+		// "+25" rises at the camera, so it grows.
+		sprite(`<text y="12" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="bold" fill="#fff" stroke="${GREEN}" stroke-width="5" stroke-opacity="0.35" paint-order="stroke">+25</text>`, (t) => {
+			const k = clamp((t - turning) / 1.2), i = index(Math.min(LAP, turning));
+			const p = onWorld(h.track[i].x, h.track[i].y, t);
+			return { ...p, scale: 0.6 + 0.9 * k, seen: t >= turning && k < 1 ? (1 - k * k) * p.seen : 0 };
+		}) +
+		(target
+			? sprite(
+					line(`fill="none" stroke="${GREEN}" stroke-width="1.5" stroke-opacity="0.55"`, (t, i) => {
+						const on = ship(t, i).seen, k = on ? i : index(Math.min(LAP, green)), p = where(times[k], k), q = target(times[k]);
+						return [p.x, p.y, q.x, q.y];
+					}, (v) => `M${v[0]} ${v[1]}L${v[2]} ${v[3]}`),
+					(t, i) => ({ x: 0, y: 0, seen: ship(t, i).seen })
+				)
+			: '')
+	);
+}
+
+function bolt(b) {
+	const first = index(b.from), end = b.track[b.track.length - 1];
+	const shape = b.mine
+		? `<path d="M0 -21V21" stroke="${GREEN}" stroke-opacity="0.2" stroke-width="9"/><path d="M0 -19V19" stroke="${CYAN}" stroke-width="3.5"/><path d="M0 -14V-7M0 0V4M0 8V15" stroke="#7dffc0" stroke-width="6"/>`
+		: `<path d="M0 -13V13" stroke="#ff4444" stroke-width="3.5"/>`;
+	return sprite(shape, (t, i) => {
+		const s = b.track[Math.min(b.track.length - 1, Math.max(0, i - first))];
+		const p = onWorld(s.x, s.y, t);
+		return { ...p, turn: deg(s.turn), seen: t > b.from && t < end.t ? p.seen : 0 };
 	});
-	return pointer + radar + label(18, 18, 'SCORE') + label(582, 18, 'WAVE', 'end') + `<text x="582" y="38" text-anchor="end" ${big}>1</text>` +
-		label(18, 62, 'PUZZLE') + `<rect x="80" y="57" width="420" height="4" fill="#16213f"/>` + bar + score + sats;
 }
+
+function player(samples) {
+	const centre = { x: CX, y: CY };
+	return (
+		sprite(`<image href="${SHIP}" x="-29" y="-29" width="58" height="58"/>`, (_, i) => ({ ...centre, turn: deg(samples[i].turn) })) +
+		`<g transform="translate(${CX - 32} ${CY - 54})"><text x="32" y="-6" text-anchor="middle" ${FONT} font-size="12" fill="#7fe8e0">Player</text><path d="M0 0H64" stroke="#173a2e" stroke-width="4"/>` +
+		line(`stroke="#44ddaa" stroke-width="4"`, (_, i) => [0.64 * Math.max(0, samples[i].health)], (v) => `M0 0H${v[0]}`) + `</g>` +
+		sprite(`<circle r="44" fill="${BLUE}" fill-opacity="0.13" stroke="${BLUE}" stroke-opacity="0.55" stroke-width="2"/>`, (_, i) => ({ ...centre, seen: samples[i].shield ? 1 : 0 }))
+	);
+}
+
+/** The arrow by the ship that points to the nearest node still to align. */
+const pointer = ({ samples, nodes }) =>
+	sprite(`<path d="M0 -8L6 6H-6Z" fill="${CYAN}"/>`, (t, i) => {
+		if (i === SAMPLES - 1) t = i = 0; // already in the next lap's wave 1
+		const s = samples[i];
+		const next = nodes.filter((k) => k.id === waveAt(t) - 1 && !k.track[i].locked).map((k) => k.track[i]).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y))[0];
+		if (!next) return { x: CX, y: CY, seen: 0 };
+		const a = Math.atan2(next.x - s.x, next.y - s.y);
+		return { x: CX + 92 * Math.sin(a), y: CY - 92 * Math.cos(a), turn: deg(a), seen: skipping(t) ? 0 : 1 };
+	});
+
+const film = simulate();
 
 export function hero() {
-	const hostiles =
-		hostile({ path: [[1.5, 70, 40], [4.6, 165, 150], [5.6, 180, 165], [6.2, 190, 175]], fires: [4.6], hits: [5, 5.6], slot: 0, stays: true }) +
-		hostile({ path: [[3.5, 650, 110], [7.2, 440, 130], [8.4, 420, 150], [9, 415, 155]], fires: [7.4], hits: [7.6, 8.2], slot: 1, stays: true }) +
-		hostile({ path: [[13, 640, 120], [16, 470, 172], [17, 455, 180], [17.6, 450, 185]], fires: [], hits: [16.2, 16.8], slot: 1, spread: 5 }) +
-		hostile({ path: [[21.5, 20, 450], [24.2, 160, 345], [25.4, 175, 335], [26, 180, 332]], fires: [24], hits: [24.6, 25.2], slot: 0 }) +
-		hostile({ path: [[23, 640, 330], [26.6, 455, 320], [27.8, 440, 315], [28.4, 437, 313]], fires: [], hits: [27, 27.6], slot: 1 });
-
-	// time it passes, offset from the ship then, size
-	const rocks = [[1, -230, -60, 34], [2.5, 210, 40, 22], [6, -240, 90, 40], [8.5, 250, -30, 30], [11, -150, -90, 18], [13, 230, 60, 44], [15.5, -250, 20, 26], [19, 215, 70, 36], [19.5, -220, 95, 24], [22, -190, -50, 38], [24.5, 240, -100, 20], [27.5, -240, -40, 32]]
-		.map((r) => asteroid(...r))
-		.join('');
-
 	return (
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">` +
 		`<rect width="${W}" height="${H}" fill="#030615"/>` +
-		ground() + rocks + node() + pickup('SHIELD') + pickup('MULTI') + pickup('REPAIR') + hostiles + player() + hud() +
+		ground() + asteroids() + solvedNodes() + film.nodes.map(node).join('') + film.pickups.map(pickup).join('') +
+		film.hostiles.map(hostile).join('') + film.bolts.filter((b) => b.track?.length > 1).map(bolt).join('') +
+		skips() + pointer(film) + finale() + player(film.samples) +
 		`</svg>\n`
 	);
 }
 
 /** The same drawing frozen at `second`, for people who turn motion off. */
 export function still(second) {
-	const pick = (values, dur) => {
-		const list = values.split(';');
-		return list[Math.round((mod(second, dur) / dur) * (list.length - 1))];
-	};
-	let svg = hero();
-	svg = svg.replace(/<g id="ground"><animateTransform [^>]*values="([^"]*)"\/>/, (_, values) => `<g id="ground" transform="translate(${pick(values, LAP)})">`);
-	// Transforms first: they add up, in order, on the group that opens before them.
-	svg = svg.replace(/<g opacity="0">((?:<animate(?:Transform)?\s[^>]*\/>)+)/g, (_, list) => {
-		let transform = '', opacity = '0';
-		for (const [, tag, attr, type, dur, values] of list.matchAll(/<(animate(?:Transform)?) attributeName="([\w-]+)"(?: type="(\w+)" additive="sum")? dur="([\d.]+)s" repeatCount="indefinite" values="([^"]*)"\/>/g)) {
-			if (tag === 'animateTransform') transform += `${type}(${pick(values, +dur)})`;
-			else if (attr === 'opacity') opacity = pick(values, +dur);
-		}
-		return `<g opacity="${opacity}" transform="${transform}">`;
-	});
-	// What is left animates one attribute of the element that holds it.
-	return svg.replace(/(<(?:path|circle)(?:\s[^>]*?)?) ([\w-]+)="[^"]*"([^>]*)><animate attributeName="\2" dur="([\d.]+)s" repeatCount="indefinite" values="([^"]*)"\/>/g,
-		(_, head, attr, tail, dur, values) => `${head} ${attr}="${pick(values, +dur)}"${tail}>`);
+	frozen = second;
+	try {
+		return hero();
+	} finally {
+		frozen = null;
+	}
 }
+
+/** What the music hears during the film, twice a second: [wave, threat, align, health]. */
+export const mood = () =>
+	film.samples.filter((_, i) => i % 10 === 0).map((s) => [s.wave, +s.threat.toFixed(2), s.align === null ? null : +clamp(s.align).toFixed(2), s.health / 100]);
