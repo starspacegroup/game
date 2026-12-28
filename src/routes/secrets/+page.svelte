@@ -3,7 +3,6 @@
 	import { authState } from '$lib/stores/authState.svelte';
 	import { TOTAL_FRAGMENTS, generateMetaRevelation, type FragmentData } from '$lib/game/fragments';
 
-	let mode = $state<'solo' | 'multi'>('solo');
 	let fragments = $state<FragmentData[]>([]);
 	let metaSolved = $state(false);
 	let metaSolvedAt = $state<string | null>(null);
@@ -29,7 +28,7 @@
 		error = null;
 
 		try {
-			const res = await fetch(`/api/secrets/fragments?mode=${mode}`);
+			const res = await fetch('/api/secrets/fragments');
 			const data = await res.json() as {
 				success: boolean;
 				error?: string;
@@ -51,11 +50,6 @@
 		} finally {
 			loading = false;
 		}
-	}
-
-	function switchMode(m: 'solo' | 'multi') {
-		mode = m;
-		fetchFragments();
 	}
 
 	function glyphColor(params: number[]): string {
@@ -89,24 +83,8 @@
 				<span class="meta-badge">COMPLETE</span>
 			{/if}
 		</p>
+		<p class="subtitle">Each finished game, solo or multiplayer, recovers one.</p>
 	</header>
-
-	<div class="mode-toggle">
-		<button
-			class="mode-btn"
-			class:active={mode === 'solo'}
-			onclick={() => switchMode('solo')}
-		>
-			SOLO
-		</button>
-		<button
-			class="mode-btn"
-			class:active={mode === 'multi'}
-			onclick={() => switchMode('multi')}
-		>
-			MULTIPLAYER
-		</button>
-	</div>
 
 	{#if loading}
 		<div class="loading">
@@ -277,36 +255,6 @@
 		border-radius: 4px;
 		font-size: 0.7rem;
 		margin-left: 8px;
-	}
-
-	.mode-toggle {
-		display: flex;
-		justify-content: center;
-		gap: 8px;
-		margin-bottom: 32px;
-	}
-
-	.mode-btn {
-		background: transparent;
-		border: 1px solid #335;
-		color: #6688aa;
-		padding: 6px 20px;
-		font-family: inherit;
-		font-size: 0.75rem;
-		letter-spacing: 2px;
-		cursor: pointer;
-		border-radius: 4px;
-		transition: all 0.2s;
-	}
-
-	.mode-btn.active {
-		border-color: #4488ff;
-		color: #4488ff;
-		background: rgba(68, 136, 255, 0.1);
-	}
-
-	.mode-btn:hover {
-		border-color: #4488ff;
 	}
 
 	.loading {

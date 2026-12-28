@@ -66,8 +66,8 @@
 		// already aligned in it are kept. Dying used to throw a solo player back
 		// to wave 1 with every node re-scattered, and with hostiles scaling per
 		// wave nobody ever got past the first couple.
+		// A lattice finished just before dying stays finished, or it would be won twice.
 		gameState.score = 0;
-		gameState.puzzleSolved = false;
 
 		// Respawn player at a random position on the sphere
 		const spawnPos = randomSpherePosition();

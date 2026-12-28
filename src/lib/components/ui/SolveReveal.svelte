@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { gameState } from '$lib/stores/gameState.svelte';
-	import { authState } from '$lib/stores/authState.svelte';
 	import { TOTAL_FRAGMENTS, type FragmentData } from '$lib/game/fragments';
 
 	let { fragment, onComplete }: {
@@ -106,14 +105,18 @@
 							</div>
 						</div>
 						<div class="view-link">View at /secrets</div>
-					{:else if !authState.isLoggedIn}
+					{:else if gameState.fragmentAward === 'guest'}
 						<div class="guest-notice">
 							Log in with Discord to collect E8 fragments
 						</div>
-					{:else}
+					{:else if gameState.fragmentAward === 'complete'}
 						<div class="already-complete">
 							All fragments collected — visit /secrets
 						</div>
+					{:else if gameState.fragmentAward === 'failed'}
+						<div class="already-complete">The fragment could not be saved</div>
+					{:else}
+						<div class="already-complete">Recovering a fragment</div>
 					{/if}
 				</div>
 			{/if}

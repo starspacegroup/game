@@ -3,7 +3,7 @@
 	import { TOTAL_FRAGMENTS } from '$lib/game/fragments';
 	import type { FragmentData } from '$lib/game/fragments';
 
-	// Shows each fragment as it is recovered (once per cleared wave). Before
+	// Shows each fragment as it is recovered (once per finished game). Before
 	// this, the only in-game sign was a hint line pointing at /secrets.
 	let shown = $state<FragmentData | null>(null);
 	let lastId: string | null = null;

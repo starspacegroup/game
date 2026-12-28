@@ -143,7 +143,7 @@ Nodes are the **240 E8 roots**, projected to 3D by the H3 basis (`e8.ts`) and pl
 
 > Wave sizes are computed, not hardcoded per shell. The projection makes seven shells of `[4, 24, 40, 78, 40, 24, 30]` — the biggest in the middle — so no grouping of whole shells gives a rising curve. Don't reintroduce a shell→wave table.
 
-Players and converted NPCs push nodes toward their targets; a node within `NODE_CONNECT_DIST` locks. NPCs convert from hostile to allied via repeated laser hits, then orbit nodes and generate hints. Completing a wave unlocks one of the 12 `/secrets` fragments, shown in-game by `FragmentReveal.svelte`.
+Players and converted NPCs push nodes toward their targets; a node within `NODE_CONNECT_DIST` locks. NPCs convert from hostile to allied via repeated laser hits, then orbit nodes and generate hints. A finished game (all six waves), solo or multiplayer, gives each signed-in player one of the 12 `/secrets` fragments: `game/fragmentAward.ts` claims it, `awardFragment` in `game/fragments.ts` holds the rule (one per game id), and `server/fragmentStore.ts` keeps one set per player for both modes. `SolveReveal` and `FragmentReveal.svelte` show it.
 
 **Solo progression** is checkpointed: the highest wave reached is kept in `localStorage` (`starspace_soloWave`), a death keeps the wave *and* the nodes already aligned in it, and a fully solved lattice rolls into a new run at wave 1. The HUD's node pointer (`gameState.nodeGuide`) aims at the nearest unaligned node — without it a player could not find nodes (~6% of the sphere is in reach of one).
 

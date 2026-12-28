@@ -1,7 +1,7 @@
 /**
  * E8 Fragment Generation System
  *
- * When a player completes the E8 puzzle, a unique "fragment" is generated
+ * When a player finishes a game, solo or multiplayer, a unique "fragment" is generated
  * from a deterministic seed. 12 fragments form a meta-puzzle. Each fragment
  * contains procedurally generated lore, a title, and glyph parameters.
  *
@@ -289,6 +289,47 @@ export function getNextFragmentIndex(collection: FragmentCollection): number {
     if (!owned.has(i)) return i;
   }
   return -1;
+}
+
+/**
+ * The piece one finished game earns: the next one missing. The same game asked
+ * for twice gets the same piece back, and a full collection gets none.
+ */
+export function awardFragment(
+  collection: FragmentCollection,
+  userId: string,
+  sessionId: string,
+  now: Date,
+): { collection: FragmentCollection; fragment: FragmentData | null } {
+  const earlier = collection.fragments.find((f) => f.gameSessionId === sessionId);
+  if (earlier) return { collection, fragment: earlier };
+  const index = getNextFragmentIndex(collection);
+  if (index === -1) return { collection, fragment: null };
+
+  const at = now.toISOString();
+  const seed = generateFragmentSeed(userId, sessionId, now.getTime());
+  const fragment = generateFragment(seed, index, sessionId, at);
+  return { collection: withSolved([...collection.fragments, fragment], collection, at), fragment };
+}
+
+/** Two sets as one, keeping the first set's piece where both have it. */
+export function mergeCollections(
+  first: FragmentCollection | null,
+  second: FragmentCollection | null,
+): FragmentCollection {
+  const fragments = [...(first?.fragments ?? [])];
+  for (const f of second?.fragments ?? []) {
+    if (!fragments.some((own) => own.index === f.index)) fragments.push(f);
+  }
+  const solved = [first, second].find((c) => c?.metaSolved);
+  const last = fragments.map((f) => f.unlockedAt).sort().at(-1);
+  return withSolved(fragments, solved ?? emptyCollection(), last);
+}
+
+function withSolved(fragments: FragmentData[], before: FragmentCollection, at?: string): FragmentCollection {
+  if (before.metaSolved) return { fragments, metaSolved: true, metaSolvedAt: before.metaSolvedAt };
+  if (fragments.length < TOTAL_FRAGMENTS) return { fragments, metaSolved: false };
+  return { fragments, metaSolved: true, metaSolvedAt: at };
 }
 
 /**

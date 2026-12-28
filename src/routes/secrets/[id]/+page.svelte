@@ -5,7 +5,6 @@
 	import type { FragmentData } from '$lib/game/fragments';
 
 	let fragment = $state<FragmentData | null>(null);
-	let fragmentMode = $state<string>('solo');
 	let loading = $state(true);
 	let error = $state<string | null>(null);
 
@@ -114,14 +113,12 @@
 					success: boolean;
 					error?: string;
 					fragment: FragmentData;
-					mode: string;
 				};
 				if (!data.success) {
 					error = data.error ?? 'Fragment not found';
 					return;
 				}
 				fragment = data.fragment;
-				fragmentMode = data.mode;
 			})
 			.catch(() => {
 				error = 'Network error';
@@ -157,7 +154,6 @@
 
 			<div class="fragment-meta">
 				<span class="frag-index">Fragment {fragment.index + 1} of 12</span>
-				<span class="frag-mode">{fragmentMode.toUpperCase()}</span>
 			</div>
 
 			<h1 class="fragment-title">{fragment.title}</h1>
@@ -298,15 +294,6 @@
 		color: #6688aa;
 		letter-spacing: 2px;
 		text-transform: uppercase;
-	}
-
-	.frag-mode {
-		font-size: 0.65rem;
-		color: #445;
-		letter-spacing: 2px;
-		border: 1px solid #223;
-		padding: 1px 6px;
-		border-radius: 3px;
 	}
 
 	.fragment-title {
