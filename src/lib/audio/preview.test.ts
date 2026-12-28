@@ -10,7 +10,7 @@ const files = Object.keys(import.meta.glob('/static/gameplay*.webp', { query: '?
 describe('home page clip', () => {
 	it('is 23 seconds, and its files are there under the names the page uses', () => {
 		expect(CLIP_SECONDS).toBe(23);
-		expect(files.sort()).toEqual([`/static${clip.still}`, `/static${clip.clip}`].sort());
+		expect(files.sort()).toEqual([clip.still, clip.small, clip.clip].map((f) => `/static${f}`).sort());
 	});
 
 	it('goes through every wave, in order', () => {

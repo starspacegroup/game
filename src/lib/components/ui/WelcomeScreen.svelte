@@ -277,6 +277,7 @@
 
 	// --- The clip: a still first, the recording once the page itself is up ---
 	let clipSrc = $state(clip.still);
+	let clipFrame: HTMLElement | undefined = $state();
 	let clipFile: Blob | undefined;
 	let clipStart = 0;
 
@@ -297,7 +298,11 @@
 		const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
 		if (calm || saveData) return;
 		const fetchClip = async () => {
-			const response = await fetch(clip.clip).catch(() => null);
+			// The large file only where the frame has pixels for it. Phones keep the
+			// small one, which saves their data.
+			const width = clipFrame?.clientWidth ?? 0;
+			const wide = width > 500 && width * devicePixelRatio > 960;
+			const response = await fetch(wide ? clip.clip : clip.small).catch(() => null);
 			if (!response?.ok) return; // the still stays
 			clipFile = await response.blob();
 			playClip();
@@ -525,7 +530,7 @@
 			</div>
 		{/if}
 
-		<div class="clip">
+		<div class="clip" bind:this={clipFrame}>
 			<img
 				src={clipSrc}
 				onload={() => (clipStart = performance.now())}
@@ -1749,7 +1754,8 @@
 	@media (min-width: 900px) {
 		.home {
 			display: grid;
-			grid-template-columns: clamp(340px, 27vw, 540px) minmax(0, 1fr);
+			grid-template-columns: clamp(340px, 27vw, 540px) minmax(0, 1280px);
+			justify-content: center;
 			align-items: center;
 			gap: clamp(32px, 4vw, 96px);
 			box-sizing: border-box;
@@ -1768,8 +1774,9 @@
 			position: sticky;
 			top: 72px;
 			justify-self: center;
-			/* As wide as there is room for, and never taller than the window. */
-			width: min(100%, (100svh - 144px) * 1.6);
+			/* Never larger than it was filmed, which would blur it, nor taller than
+			   the window. */
+			width: min(100%, 1280px, (100svh - 144px) * 1.6);
 			overflow: hidden;
 			border-radius: 12px;
 			outline: 1px solid rgba(120, 160, 230, 0.28);

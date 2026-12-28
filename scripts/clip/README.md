@@ -27,7 +27,7 @@ so it lives in `staging.patch` and goes into a copy of the repo.
    is not installed here, give its path in `PUPPETEER`. Chrome is headless and
    muted. Each scene should report 20 fps or more.
 5. Run `node scripts/clip/build.mjs TAKE_DIR`. It needs
-   `uv` and `ffmpeg`. It writes the two webp files,
+   `uv` and `ffmpeg`. It writes the clip at 1280 and 960 pixels wide, the still,
    `src/lib/clip.json` with their names, and `src/lib/audio/clip-sound.json` with
    the sounds and the music's mood.
 
