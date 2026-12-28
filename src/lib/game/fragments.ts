@@ -2,7 +2,7 @@
  * E8 Fragment Generation System
  *
  * When a player finishes a game, solo or multiplayer, a unique "fragment" is generated
- * from a deterministic seed. 12 fragments form a meta-puzzle. Each fragment
+ * from a deterministic seed. Nine fragments form a meta-puzzle. Each fragment
  * contains procedurally generated lore, a title, and glyph parameters.
  *
  * Fragments are seeded so the same seed always produces the same content.
@@ -15,7 +15,7 @@
 export interface FragmentData {
   /** Unique fragment ID (hash-based) */
   id: string;
-  /** Fragment index 0-11 (which archetype) */
+  /** Fragment index 0-8 (which archetype) */
   index: number;
   /** Deterministic seed string */
   seed: string;
@@ -37,7 +37,7 @@ export interface FragmentCollection {
   metaSolvedAt?: string;
 }
 
-export const TOTAL_FRAGMENTS = 12;
+export const TOTAL_FRAGMENTS = 9;
 
 // ===========================
 // Seeded PRNG (splitmix32)
@@ -90,7 +90,7 @@ export function generateFragmentId(seed: string, index: number): string {
 }
 
 // ===========================
-// 12 Fragment Archetypes
+// 9 Fragment Archetypes
 // ===========================
 
 /** Each archetype maps to an aspect of E8 / higher math / quantum physics */
@@ -134,21 +134,6 @@ const ARCHETYPES = [
     domain: 'Dynkin Encoding',
     e8Aspect: 'the simple roots encoding the full lattice',
     concepts: ['information compression', 'holographic principle', 'minimal encoding'],
-  },
-  {
-    domain: 'Cartan Subalgebra',
-    e8Aspect: 'the 8-dimensional maximal torus',
-    concepts: ['dimensional reduction', 'compactified dimensions', 'Kaluza-Klein modes'],
-  },
-  {
-    domain: 'Lie Bracket',
-    e8Aspect: 'the commutation relations of E8 generators',
-    concepts: ['non-commutative geometry', 'quantum uncertainty', 'gauge field curvature'],
-  },
-  {
-    domain: 'Exceptional Holonomy',
-    e8Aspect: 'the 248-dimensional adjoint representation',
-    concepts: ['Calabi-Yau manifolds', 'string landscape', 'M-theory compactification'],
   },
   {
     domain: 'The Complete Lattice',
@@ -207,13 +192,13 @@ const CLOSINGS = [
   'The complete picture awaits — more vertices must align.',
   'What was scattered across eight dimensions begins to cohere.',
   'The lattice remembers what the universe forgot.',
-  'Twelve fragments, twelve aspects of the exceptional structure.',
+  'Nine fragments, nine aspects of the exceptional structure.',
   'Each alignment brings the full symmetry closer to revelation.',
   'The E8 pattern is not discovered — it is remembered.',
   'Between these roots lies a space where physics becomes geometry.',
   'The universe computes itself through structures like this.',
   'This is not abstraction — this is the substrate of reality.',
-  'In 248 dimensions, this truth needs no proof. Here, it needs 12 fragments.',
+  'In 248 dimensions, this truth needs no proof. Here, it needs nine fragments.',
   'The answer was always geometric. The question was always: which geometry?',
 ] as const;
 
@@ -326,6 +311,18 @@ export function mergeCollections(
   return withSolved(fragments, solved ?? emptyCollection(), last);
 }
 
+/**
+ * A stored set by today's rules. Sets were twelve pieces until 2026-12-28, given
+ * in order, so whoever has one past the ninth has all nine. The words come from
+ * the seed again, because the old ones say twelve.
+ */
+export function currentSet(stored: FragmentCollection): FragmentCollection {
+  const fragments = stored.fragments
+    .filter((f) => f.index < TOTAL_FRAGMENTS)
+    .map((f) => generateFragment(f.seed, f.index, f.gameSessionId, f.unlockedAt));
+  return withSolved(fragments, stored, fragments.map((f) => f.unlockedAt).sort().at(-1));
+}
+
 function withSolved(fragments: FragmentData[], before: FragmentCollection, at?: string): FragmentCollection {
   if (before.metaSolved) return { fragments, metaSolved: true, metaSolvedAt: before.metaSolvedAt };
   if (fragments.length < TOTAL_FRAGMENTS) return { fragments, metaSolved: false };
@@ -340,7 +337,7 @@ export function emptyCollection(): FragmentCollection {
 }
 
 /**
- * Generate the meta-puzzle culmination text from all 12 fragment seeds.
+ * Generate the meta-puzzle culmination text from every fragment's seed.
  * This is unique per-user since each fragment has a different seed.
  */
 export function generateMetaRevelation(fragments: FragmentData[]): string {
@@ -354,17 +351,17 @@ export function generateMetaRevelation(fragments: FragmentData[]): string {
   const rng = seededRng(`meta:${masterSeed}`);
 
   const META_OPENINGS = [
-    'The twelve aspects of E8 have aligned.',
+    'The nine aspects of E8 have aligned.',
     'All 240 roots resonate as one.',
     'The exceptional lattice is complete.',
-    'Across twelve solves, the pattern emerged.',
+    'Across nine solves, the pattern emerged.',
   ];
 
   const META_BODIES = [
     'What appeared as scattered vertices in eight-dimensional space has revealed its true nature: a single, self-consistent structure encoding the symmetries of everything that can exist. The 240 roots are not points in a lattice — they are the lattice dreaming itself into being.',
     'The E8 Lie algebra is not merely exceptional — it is inevitable. Every fragment you recovered was a projection of a truth that exists independent of dimension, observer, or time. The polytope does not approximate reality. Reality approximates the polytope.',
     'From origin symmetry to the complete lattice, each fragment carried a piece of a theorem that no single dimension can contain. The proof is not mathematical — it is experiential. You have traversed the root system not as an abstraction, but as a space.',
-    'Twelve perspectives on a single truth: that the deepest structure of physical law is geometric, exceptional, and beautiful. The E8 lattice does not explain the universe. It is the universe, viewed from a vantage point that only exists in eight dimensions.',
+    'Nine perspectives on a single truth: that the deepest structure of physical law is geometric, exceptional, and beautiful. The E8 lattice does not explain the universe. It is the universe, viewed from a vantage point that only exists in eight dimensions.',
   ];
 
   const META_CLOSINGS = [

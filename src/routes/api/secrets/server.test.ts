@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { generateFragment, TOTAL_FRAGMENTS, type FragmentCollection } from '$lib/game/fragments';
+import { generateFragment, generateMetaRevelation, TOTAL_FRAGMENTS, type FragmentCollection } from '$lib/game/fragments';
 import { POST } from './unlock/+server';
 import { GET } from './fragments/+server';
 
@@ -75,6 +75,38 @@ describe('one piece for one finished game', () => {
 				for (const [key, value] of before) expect(kv.data.get(key)).toBe(value);
 			}),
 			{ numRuns: 60 }
+		);
+	});
+
+	it('reads a set from when there were twelve pieces', async () => {
+		await fc.assert(
+			fc.asyncProperty(fc.integer({ min: 0, max: 12 }), fc.string(), async (had, seed) => {
+				const old = Array.from({ length: had }, (_, index) => ({
+					...generateFragment(seed, Math.min(index, TOTAL_FRAGMENTS - 1), `old-${index}`, `2026-01-${10 + index}T00:00:00.000Z`),
+					index,
+					loreText: 'Twelve fragments'
+				}));
+				const kv = store({ 'user:a:fragments': { fragments: old, metaSolved: had === 12 } });
+				const now = await owned(kv, 'a');
+				const kept = Math.min(had, TOTAL_FRAGMENTS);
+				expect(now.fragments.map((f) => f.index)).toEqual(old.slice(0, kept).map((f) => f.index));
+				expect(now.metaSolved).toBe(had >= TOTAL_FRAGMENTS);
+				expect(JSON.stringify(now)).not.toMatch(/twelve/i);
+				const next = await finish(kv, 'a', 'new');
+				expect(next.fragment?.index).toBe(had < TOTAL_FRAGMENTS ? had : undefined);
+			}),
+			{ numRuns: 60 }
+		);
+	});
+
+	it('never says there are twelve', () => {
+		fc.assert(
+			fc.property(fc.string(), (seed) => {
+				const all = Array.from({ length: TOTAL_FRAGMENTS }, (_, i) => generateFragment(seed, i, 'g'));
+				const words = [...all.map((f) => `${f.title} ${f.loreText}`), generateMetaRevelation(all)].join(' ');
+				expect(words).not.toMatch(/twelve|\b12\b/i);
+			}),
+			{ numRuns: 300 }
 		);
 	});
 

@@ -10,7 +10,7 @@
 	let error = $state<string | null>(null);
 	let showMeta = $state(false);
 
-	// Slots for the 12 fragment positions
+	// One slot for each fragment
 	let slots = $derived(
 		Array.from({ length: TOTAL_FRAGMENTS }, (_, i) => {
 			return fragments.find((f) => f.index === i) ?? null;
