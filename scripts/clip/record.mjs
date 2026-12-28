@@ -5,8 +5,8 @@ const puppeteer = (await import(process.env.PUPPETEER ?? 'puppeteer-core')).defa
 
 const URL_ = 'http://127.0.0.1:4311/';
 const [out, only] = process.argv.slice(2);
-// A small window, so the score and the wave can be read; 1.6 pixels per unit.
-const SIZE = { width: 800, height: 500, deviceScaleFactor: 1.6 };
+// 1280 by 800 pixels, drawn a little large so that the score and wave can be read.
+const SIZE = { width: 1024, height: 640, deviceScaleFactor: 1.25 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The game runs this much slower while it is filmed, and the pictures are put
@@ -34,8 +34,8 @@ const SEGMENTS = [
 
 async function open(name, size) {
 	const b = await puppeteer.launch({
-		executablePath: process.env.CHROME ?? '/usr/bin/google-chrome-stable', headless: true, defaultViewport: null, // 87: the window's own frame
-		args: ['--mute-audio', '--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${size.width},${size.height + 87}`, `--force-device-scale-factor=${size.deviceScaleFactor ?? 1}`]
+		executablePath: process.env.CHROME ?? '/usr/bin/google-chrome-stable', headless: true, defaultViewport: null, // 2 and 87: the window's own frame
+		args: ['--mute-audio', '--use-angle=vulkan', '--enable-gpu', '--ignore-gpu-blocklist', `--window-size=${size.width + 2},${size.height + 87}`, `--force-device-scale-factor=${size.deviceScaleFactor ?? 1}`]
 	});
 	const [p] = await b.pages();
 	p.on('pageerror', (e) => console.log(name, 'error:', e.message));

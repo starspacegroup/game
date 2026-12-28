@@ -151,7 +151,7 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 
 **Sound**: SFX are synthesised in `audio/sfx.ts` (WebAudio). Music is six layers of one 16 s loop in `audio/stems/`, rendered through Arizona Iced by `scripts/music/render.py` and faded by the pure rules in `audio/mix.ts`. M toggles mute (`starspace_muted`). Headless runs: launch Chrome with `--mute-audio`.
 
-**Home clip**: `static/gameplay.*.webp` is a 23 s recording of the real game, made by `scripts/clip` (see its README). Names carry a content hash, because browsers kept showing an old file. `src/lib/clip.json` and `audio/clip-sound.json` are generated with it; `audio/preview.ts` plays the sound. The still shows until the page has loaded, and stays for reduced motion and data saving.
+**Home clip**: `static/gameplay.*.webp` is a 23 s recording of the real game, made by `scripts/clip` (see its README). Names carry a content hash, because browsers kept showing an old file. `src/lib/clip.json` and `audio/clip-sound.json` are generated with it; `audio/preview.ts` plays the sound. The page never shows it larger than the 1280 by 800 it was filmed at, which would blur it; frames under 960 pixels and phones get `gameplay-small`. The still shows until the page has loaded, and stays for reduced motion and data saving.
 
 **Alignment and conversion are server-authoritative** (`shared/protocol.ts` holds the shared `NODE_ALIGN_RATE`/`NODE_CONNECT_DIST`). Clients predict locally and are corrected by the next state broadcast; they send nothing back. The `interact` message is a deliberate no-op — see the handler in `GameRoom.ts` before re-enabling it.
 

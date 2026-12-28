@@ -27,6 +27,9 @@ def chunk(tag, data): return tag + struct.pack("<I", len(data)) + data + b"\0" *
 def load(path):
     im = Image.open(path).convert("RGB")
     height = round(width * im.height / im.width / B) * B
+    if 0 <= width - im.width <= 2 and im.height == height:
+        # Filmed at this size: fill the odd pixel, and leave the rest untouched.
+        return np.pad(np.asarray(im), ((0, 0), (0, width - im.width), (0, 0)), "edge")
     return np.asarray(im.resize((width, height), Image.LANCZOS))
 
 def encode(job):
