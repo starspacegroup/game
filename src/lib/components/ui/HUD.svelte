@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { gameState } from '$lib/stores/gameState.svelte';
 	import { world } from '$lib/game/world';
+	import { TOTAL_FRAGMENTS } from '$lib/game/fragments';
 
 	let showQuitConfirm = $state(false);
 
@@ -74,7 +75,7 @@
 				<span class="puzzle-complete">SOLVED</span>
 			{/if}
 			{#if gameState.fragmentCount > 0}
-				<span class="fragment-count">◈ {gameState.fragmentCount}/12</span>
+				<span class="fragment-count">◈ {gameState.fragmentCount}/{TOTAL_FRAGMENTS}</span>
 			{/if}
 			<!-- convertedNpcCount was tracked from the first conversion and rendered
 			     nowhere, so a fleet you had built up was invisible unless you

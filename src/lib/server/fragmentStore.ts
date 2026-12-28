@@ -1,4 +1,4 @@
-import { mergeCollections, type FragmentCollection } from '$lib/game/fragments';
+import { currentSet, mergeCollections, type FragmentCollection } from '$lib/game/fragments';
 
 type Store = Pick<KVNamespace, 'get' | 'put'>;
 
@@ -25,9 +25,9 @@ export async function loadFragments(kv: Store = devStore, userId: string): Promi
 	};
 	const key = keyOf(userId);
 	const current = await read(key);
-	if (current) return current;
+	if (current) return currentSet(current);
 	const [solo, multi] = await Promise.all([read(`${key}:solo`), read(`${key}:multi`)]);
-	return mergeCollections(solo, multi);
+	return currentSet(mergeCollections(solo, multi));
 }
 
 export async function saveFragments(kv: Store = devStore, userId: string, collection: FragmentCollection): Promise<void> {

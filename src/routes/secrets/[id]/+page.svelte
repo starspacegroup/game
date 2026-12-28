@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { authState } from '$lib/stores/authState.svelte';
-	import type { FragmentData } from '$lib/game/fragments';
+	import { TOTAL_FRAGMENTS, type FragmentData } from '$lib/game/fragments';
 
 	let fragment = $state<FragmentData | null>(null);
 	let loading = $state(true);
@@ -153,7 +153,7 @@
 			</div>
 
 			<div class="fragment-meta">
-				<span class="frag-index">Fragment {fragment.index + 1} of 12</span>
+				<span class="frag-index">Fragment {fragment.index + 1} of {TOTAL_FRAGMENTS}</span>
 			</div>
 
 			<h1 class="fragment-title">{fragment.title}</h1>
