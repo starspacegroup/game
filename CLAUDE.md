@@ -165,6 +165,16 @@ Players and converted NPCs push nodes toward their targets; a node within `NODE_
 - The acceptance rules are proved in `dafny/AccessCore.dfy`; rebuild with
   `npm run build:dafny`.
 
+## Discord roles
+
+- `server/discordRoles.ts` gives roles in the Discord server through SpaceBot:
+  Player (a signed-in player starts a game), Winner (finishes one) and Top 10
+  (first ten places on the leaderboard; lost when they drop out).
+- `SPACEBOT_TOKEN` is a secret on the Pages project. Without it nothing is sent.
+  Never keep it in KV: old Pages builds can write there.
+- SpaceBot must have an official guild set for `starspace-game`, with the
+  integration enabled in it. It needs Manage Roles.
+
 ## Platform Notes
 
 **Very important:** When you are on Windows (dev or otherwise) → never use `/dev/null`. Use `>nul` or `> NUL` or `1>nul 2>&1` instead.

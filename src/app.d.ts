@@ -23,6 +23,10 @@ declare global {
 				GAME_LOBBY: DurableObjectNamespace;
 				GAME_DATA: KVNamespace;
 				SESSION_SECRET?: string;
+				/** SpaceBot integration token. Without it nothing is sent to Discord. */
+				SPACEBOT_TOKEN?: string;
+				/** Another SpaceBot, for tests. */
+				SPACEBOT_URL?: string;
 			};
 			context: ExecutionContext;
 			caches: CacheStorage & { default: Cache; };

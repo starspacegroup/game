@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { LEADERBOARD_KEY, syncTop } from '$lib/server/discordRoles';
 
 export interface LeaderboardEntry {
   userId: string;
@@ -9,7 +10,6 @@ export interface LeaderboardEntry {
   date: string;
 }
 
-const LEADERBOARD_KEY = 'leaderboard:solo:top';
 const MAX_ENTRIES = 100;
 /** The browser makes these with crypto.randomUUID(); nothing longer is stored. */
 const GUEST_ID = /^[0-9a-zA-Z-]{1,64}$/;
@@ -122,6 +122,7 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
     const result = upsertEntry(entries, userId, username, score, wave);
 
     await platform.env.GAME_DATA.put(LEADERBOARD_KEY, JSON.stringify(result.entries));
+    platform.context?.waitUntil(syncTop(platform, result.entries));
 
     return json({
       success: true,

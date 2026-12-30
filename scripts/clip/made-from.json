@@ -8,7 +8,7 @@
 	"scripts/clip/webp.py": "72b52e0eb657",
 	"src/app.css": "a4a0cf1b5a48",
 	"src/lib/assets/ship-64.png": "491ea708f5cb",
-	"src/lib/components/InGame.svelte": "8589e06d78ab",
+	"src/lib/components/InGame.svelte": "07d4f634485d",
 	"src/lib/components/game/AdaptiveQuality.svelte": "370542bb51ca",
 	"src/lib/components/game/Asteroids.svelte": "6197deccfd1d",
 	"src/lib/components/game/FollowCamera.svelte": "6075b2caab86",

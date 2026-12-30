@@ -148,9 +148,9 @@ const respond: Handle = async ({ event, resolve }) => {
     }
   }
 
-  // SpaceBot integration: sync manifest (once) and heartbeat (every 2 min)
+  // SpaceBot: manifest, heartbeat and the top 10 role, every 2 min
   const waitUntil = event.platform?.context?.waitUntil?.bind(event.platform.context);
-  tickSpaceBot(event.platform, event.url.origin, waitUntil);
+  tickSpaceBot(event.platform, event.url, waitUntil);
 
   return resolve(event);
 };
